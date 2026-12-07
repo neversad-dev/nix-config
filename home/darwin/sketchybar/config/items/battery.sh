@@ -62,4 +62,4 @@ add_battery_outline() {
 
 # Stack the charging bolt above the number on the same horizontal center.
 add_battery_outline charging '' 'Regular:9.0' 1 7
-add_battery_outline number '--' 'Semibold:11.0' 1 -5
+add_battery_outline number '--' 'Semibold:10.0' 1 -5
