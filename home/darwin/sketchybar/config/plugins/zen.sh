@@ -5,7 +5,13 @@ set_zen_items_drawing() {
     --set '/^stats_/' drawing="$1" \
     --set calendar drawing="$1" \
     --set space_separator drawing="$1" \
-    --set front_app drawing="$1"
+    --set front_app drawing="$1" \
+    --set volume drawing="$1" \
+    --set volume popup.drawing=off \
+    --set input_source drawing="$1" \
+    --set status_group drawing="$1" \
+    --set '/^status_group_gap/' drawing="$1" \
+    --set controls_group drawing="$1"
 }
 
 zen_on() {

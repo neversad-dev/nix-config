@@ -49,11 +49,11 @@ esac
 
 charging_drawing=off
 number_drawing=on
-bolt_y_offset=0
+bolt_y_offset=-1
 if ((percentage == 100)); then
   number_drawing=off
-  # Move all bolt layers from the top row (+7) to the battery center.
-  bolt_y_offset=-7
+  # Move all bolt layers from the top row (+7) to just below center.
+  bolt_y_offset=-8
 fi
 
 if ((plugged_in)); then

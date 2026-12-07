@@ -2,7 +2,7 @@
 
 source "$CONFIG_DIR/colors.sh"
 
-BATTERY_ICON_WIDTH=36
+BATTERY_ICON_WIDTH=32
 BATTERY_SETTINGS="open 'x-apple.systempreferences:com.apple.Battery-Settings.extension'"
 
 sketchybar --add item stats_battery right \

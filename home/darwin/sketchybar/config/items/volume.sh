@@ -10,9 +10,8 @@ VOLUME=(
   icon.padding_left=0
   icon.padding_right=0
   label.drawing=off
-  padding_left=0
-  # Put the gap before the date rather than between battery and volume.
-  padding_right=6
+  padding_left=4
+  padding_right=1
   background.drawing=off
   popup.align=center
   script="$PLUGIN_DIR/volume.sh"
