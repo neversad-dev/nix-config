@@ -52,10 +52,22 @@ in
             exit 1
           fi
           mkdir -p "$(dirname "$auth")"
+          # Pi uses an atomic mkdir on this path to lock auth.json.
+          lock="$auth.lock"
+          if ! mkdir "$lock"; then
+            printf "Cannot acquire Pi auth lock at %s; close Pi and retry activation.\n" "$lock" >&2
+            exit 1
+          fi
+          tmp=
+          cleanup() {
+            if [ -n "$tmp" ]; then rm -f -- "$tmp"; fi
+            rmdir "$lock"
+          }
+          trap cleanup EXIT
+          trap "exit 1" HUP INT TERM
           input="$auth"
           [ -e "$auth" ] || input=/dev/null
           tmp=$(mktemp "$auth.XXXXXXXX")
-          trap "rm -f -- \"\$tmp\"" EXIT
           ${lib.getExe pkgs.jq} -es --arg key "$key" "$3" "$input" > "$tmp"
           mv -f -- "$tmp" "$auth"
         ' bash ${escapeShellArg "${config.programs.pi-coding-agent.configDir}/auth.json"} ${escapeShellArg openrouterKey} ${escapeShellArg ''
