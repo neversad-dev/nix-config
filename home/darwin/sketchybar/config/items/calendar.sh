@@ -1,7 +1,7 @@
 #!/bin/bash
 
 CALENDAR=(
-  # Reserve 6px on the time side without changing the battery-to-date gap.
+  # Reserve 6px on the time side.
   width=88
   label.width=88
   label.align=center

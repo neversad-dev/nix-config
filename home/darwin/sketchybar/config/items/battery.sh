@@ -3,8 +3,6 @@
 source "$CONFIG_DIR/colors.sh"
 
 BATTERY_ICON_WIDTH=36
-BATTERY_DATE_GAP=10
-BATTERY_WIDTH=$((BATTERY_ICON_WIDTH + BATTERY_DATE_GAP))
 BATTERY_SETTINGS="open 'x-apple.systempreferences:com.apple.Battery-Settings.extension'"
 
 sketchybar --add item stats_battery right \
@@ -17,7 +15,7 @@ sketchybar --add item stats_battery right \
   icon.padding_left=0 \
   icon.padding_right=0 \
   label.drawing=off \
-  width="$BATTERY_WIDTH" \
+  width="$BATTERY_ICON_WIDTH" \
   align=left \
   padding_left=0 \
   padding_right=0 \
