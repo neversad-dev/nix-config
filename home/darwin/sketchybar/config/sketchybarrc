@@ -61,9 +61,6 @@ source "$ITEM_DIR/apple.sh" 2
 source "$ITEM_DIR/spaces.sh"
 source "$ITEM_DIR/front_app.sh"
 
-# -- Right Side Of Notch Items --
-source $ITEM_DIR/media.sh
-
 # -- RIGHT Side Items (added right to left) --
 source "$ITEM_DIR/input_source.sh"
 source "$ITEM_DIR/time.sh"

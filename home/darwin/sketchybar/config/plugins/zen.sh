@@ -5,8 +5,7 @@ set_zen_items_drawing() {
     --set '/^stats_/' drawing="$1" \
     --set calendar drawing="$1" \
     --set space_separator drawing="$1" \
-    --set front_app drawing="$1" \
-    --set media drawing="$1"
+    --set front_app drawing="$1"
 }
 
 zen_on() {
