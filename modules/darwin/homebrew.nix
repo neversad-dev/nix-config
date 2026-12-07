@@ -87,7 +87,6 @@
         "anki"
 
         # tools
-        "stats" # beautiful system status monitor in menu bar
         "monitorcontrol"
         "balenaetcher"
         "rustdesk"

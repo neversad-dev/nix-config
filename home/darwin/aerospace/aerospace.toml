@@ -189,7 +189,7 @@ alt-shift-l = ['join-with right', 'mode main']
 
 # Force float
 
-# Activity Monitor, Finder, Bitwarden, Preview, ProtonVPN, Stats,
+# Activity Monitor, Finder, Bitwarden, Preview, ProtonVPN,
 # Cryptomator, and Anki.
 [[on-window-detected]]
 if = '''test %{app-bundle-id} = com.apple.ActivityMonitor || \
@@ -197,7 +197,6 @@ if = '''test %{app-bundle-id} = com.apple.ActivityMonitor || \
         test %{app-bundle-id} = com.bitwarden.desktop || \
         test %{app-bundle-id} = com.apple.Preview || \
         test %{app-bundle-id} = ch.protonvpn.mac || \
-        test %{app-bundle-id} = eu.exelban.Stats || \
         test %{app-bundle-id} = org.cryptomator || \
         test %{app-bundle-id} = net.ankiweb.anki'''
 run = 'layout floating'

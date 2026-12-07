@@ -64,11 +64,13 @@ source "$ITEM_DIR/front_app.sh"
 # -- Right Side Of Notch Items --
 source $ITEM_DIR/media.sh
 
-# -- RIGHT Side Items --
+# -- RIGHT Side Items (added right to left) --
 source "$ITEM_DIR/input_source.sh"
 source "$ITEM_DIR/time.sh"
 source "$ITEM_DIR/calendar.sh"
+source "$ITEM_DIR/battery.sh"
 source "$ITEM_DIR/stats.sh"
+source "$ITEM_DIR/network.sh"
 
 sketchybar --hotload on
 
