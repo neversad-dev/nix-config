@@ -24,7 +24,7 @@ case "$NAME" in
 stats_cpu)
   # Use the second sample; the first can contain stale cumulative values.
   usage=$(
-    top -l 2 -n 0 2>/dev/null | awk '
+    top -l 2 -n 0 2> /dev/null | awk '
         /CPU usage:/ {
           for (i = 1; i <= NF; i++) {
             if ($i == "idle") {
@@ -48,9 +48,9 @@ stats_cpu)
   ;;
 
 stats_ram)
-  total_bytes=$(sysctl -n hw.memsize 2>/dev/null)
+  total_bytes=$(sysctl -n hw.memsize 2> /dev/null)
   usage=$(
-    vm_stat 2>/dev/null | awk -v total="$total_bytes" '
+    vm_stat 2> /dev/null | awk -v total="$total_bytes" '
         NR == 1 { page_size = $(NF - 1) + 0 }
         /^Pages active:/ { active = $NF + 0; have_active = 1 }
         /^Pages wired down:/ { wired = $NF + 0; have_wired = 1 }
@@ -72,7 +72,7 @@ stats_ram)
 stats_ssd)
   # Measure the APFS Data volume, not the read-only system snapshot.
   usage=$(
-    df -kP /System/Volumes/Data 2>/dev/null |
+    df -kP /System/Volumes/Data 2> /dev/null |
       awk 'NR == 2 {
           gsub(/%/, "", $5)
           print $5

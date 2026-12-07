@@ -29,7 +29,7 @@ start-at-login = true
 
 # Normalizations.
 # See: https://nikitabobko.github.io/AeroSpace/guide#normalization
-enable-normalization-flatten-containers                         = true
+enable-normalization-flatten-containers = true
 enable-normalization-opposite-orientation-for-nested-containers = true
 
 # Accordion padding. Set to 0 to disable the padding feature.
@@ -60,11 +60,11 @@ key-mapping.preset = 'qwerty'
 
 # Gaps between windows and monitor edges.
 gaps.inner.horizontal = 6
-gaps.inner.vertical   = 6
-gaps.outer.left       = 6
-gaps.outer.bottom     = 6
-gaps.outer.top        = [{ monitor."built-in" = 14 }, 44]
-gaps.outer.right      = 6
+gaps.inner.vertical = 6
+gaps.outer.left = 6
+gaps.outer.bottom = 6
+gaps.outer.top = [{ monitor."built-in" = 14 }, 44]
+gaps.outer.right = 6
 
 # AeroSpace already inherits environment variables and prepends Homebrew paths
 # by default, so no explicit exec.inherit-env-vars or exec.env-vars.PATH override
@@ -126,11 +126,11 @@ alt-tab = 'workspace-back-and-forth'
 alt-shift-tab = 'focus-monitor --wrap-around next'
 
 # Binding modes. Sketchybar notifications are handled by on-mode-changed.
-alt-r               = 'mode resize'
+alt-r = 'mode resize'
 alt-shift-semicolon = 'mode service'
 
 # Disable macOS "Hide application" and "Hide others".
-cmd-h     = []
+cmd-h = []
 cmd-alt-h = []
 
 # Applications
@@ -169,7 +169,7 @@ k = 'resize height -50'
 l = 'resize width +50'
 
 enter = 'mode main'
-esc   = 'mode main'
+esc = 'mode main'
 
 
 # Service binding mode
@@ -204,19 +204,19 @@ run = 'layout floating'
 # Zen: Picture-in-Picture.
 # Keep this above the general browser rule.
 [[on-window-detected]]
-if  = 'test %{app-bundle-id} = app.zen-browser.zen && test %{window-title} ~= Picture-in-Picture'
+if = 'test %{app-bundle-id} = app.zen-browser.zen && test %{window-title} ~= Picture-in-Picture'
 run = ['layout floating', 'move-node-to-workspace 7']
 
 # Zen: Bitwarden extension popup.
 # Keep this above the general browser rule.
 [[on-window-detected]]
-if  = 'test %{app-bundle-id} = app.zen-browser.zen && test %{window-title} ~= "Extension.*Bitwarden"'
+if = 'test %{app-bundle-id} = app.zen-browser.zen && test %{window-title} ~= "Extension.*Bitwarden"'
 run = ['layout floating', 'move-node-to-workspace 7']
 
 # Obsidian: Settings window.
 # Keep this above the general Obsidian rule.
 [[on-window-detected]]
-if  = 'test %{app-bundle-id} = md.obsidian && test %{window-title} ~= Settings'
+if = 'test %{app-bundle-id} = md.obsidian && test %{window-title} ~= Settings'
 run = ['layout floating', 'move-node-to-workspace 1']
 
 
@@ -224,7 +224,7 @@ run = ['layout floating', 'move-node-to-workspace 1']
 
 # Notes
 [[on-window-detected]]
-if  = 'test %{app-bundle-id} = md.obsidian'
+if = 'test %{app-bundle-id} = md.obsidian'
 run = 'move-node-to-workspace 1'
 
 # Terminals
@@ -236,7 +236,7 @@ run = 'move-node-to-workspace 2'
 
 # Orca
 [[on-window-detected]]
-if  = 'test %{app-bundle-id} = com.softfever3d.orca-slicer'
+if = 'test %{app-bundle-id} = com.softfever3d.orca-slicer'
 run = 'move-node-to-workspace 5'
 
 # 3D
@@ -293,8 +293,8 @@ run = 'move-node-to-workspace 10'
 
 # Workspaces 6–10 prefer the LG display. If it is disconnected,
 # they fall back to the main display.
-6  = ['^lg hdr wqhd$', 'main']
-7  = ['^lg hdr wqhd$', 'main']
-8  = ['^lg hdr wqhd$', 'main']
-9  = ['^lg hdr wqhd$', 'main']
+6 = ['^lg hdr wqhd$', 'main']
+7 = ['^lg hdr wqhd$', 'main']
+8 = ['^lg hdr wqhd$', 'main']
+9 = ['^lg hdr wqhd$', 'main']
 10 = ['^lg hdr wqhd$', 'main']
