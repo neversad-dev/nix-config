@@ -8,7 +8,7 @@
   pkgs,
   ...
 }: {
-  imports = [nvf.homeManagerModules.default];
+  imports = [nvf.homeModules.default];
 
   options.features.cli.neovim.enable =
     lib.mkEnableOption "Neovim (nvf, configured in home/base/tui/neovim)";

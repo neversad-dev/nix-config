@@ -46,6 +46,22 @@ just nvim                # run the configured Neovim from this checkout
 
 After host setup, `just darwin` and `just droid` can select the local host without an explicit name. Use `just droid-clean` for Android garbage collection.
 
+### One-time binary cache setup on `mbair`
+
+The Cachix caches let Nix download signed, prebuilt packages instead of building them locally when there is a cache hit. Determinate manages the main Nix configuration, so its daemon needs a one-time include for the cache file managed by nix-darwin:
+
+1. Run `just darwin mbair` to create `/etc/nix/mbair-caches.conf`.
+2. Run `sudo -e /etc/nix/nix.custom.conf` and add this line once:
+   ```conf
+   !include /etc/nix/mbair-caches.conf
+   ```
+3. When no Nix builds are running, restart the daemon so it reads the new settings:
+   ```sh
+   sudo launchctl kickstart -k system/systems.determinate.nix-daemon
+   ```
+
+Future switches update the cache file; you do not need to add the include again. Keep the include in `nix.custom.conf`, not the installer-managed `nix.conf`.
+
 The Neovim package can also be selected remotely with `nix run github:neversad-dev/nix-config`; see the private-input caveat above.
 
 ## Hosts and outputs
