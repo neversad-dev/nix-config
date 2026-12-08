@@ -1,0 +1,206 @@
+# Per-project Pi sandboxes on macOS — implementation plan
+
+Run one Apple `container` Linux microVM per agent session, with limited mounts and no direct network egress. Keep Herdr and the real OpenRouter key on the host. Manage the runtime, image, config and services with Nix, nix-darwin and Home Manager. No Docker Desktop, Homebrew runtime casks or registry login. Keep host Pi working until cutover.
+
+## Verified starting point
+
+- On `mbair` (arm64, macOS 27.0.1/26A434), the pinned nixpkgs `container` 1.5.0 built from source in about 25 minutes including downloads. Its output was not on `cache.nixos.org` at the time. CLI help was checked; the runtime was **not** started. VM behavior is still an acceptance gate.
+- Apple source handles `--network none` as no network attachments, with guest loopback brought up by vminit. The runtime forwards an individual host UNIX socket passed with `--volume HOST_SOCKET:GUEST_SOCKET` over vsock into the guest. `--publish-socket` is the opposite direction. Test permissions and operation with `--network none` and a read-only root before relying on this.
+- Apple's documented host-loopback mechanism configures a name with `sudo container system dns create host.container.internal --localhost <ipv4-address>`. This is not automatic Docker-compatible DNS; it uses PF, loses its rule on restart and disables Private Relay. The plan does not use it.
+- A Darwin `dockerTools.streamLayeredImage` with `architecture = "arm64"` and cached `aarch64-linux` contents built and streamed a Docker archive on the Mac. Skopeo converted it to an OCI-layout tar with a full reference annotation understood by the Apple loader source. Actual import and boot remain untested.
+- Determinate manages Nix (`nix.enable = false`). `/etc/nix/nix.conf` includes `/etc/nix/nix.custom.conf`; the latter contained no active local settings. The pinned nix-darwin `nix.linux-builder` asserts `nix.enable`. Do not enable it or assume Darwin's existing `nix.settings` and `nix.extraOptions` change the daemon.
+- The pinned HM option is `programs.pi-coding-agent.models`, not `settings.models`. It generates `models.json` with top-level `providers`. Pi 1.7.0 supports overriding a built-in provider's `baseUrl`; authentication precedence is CLI, `auth.json`, `models.json`, then environment/ambient credentials. The existing auth entry uses `type: "api_key"` and a `key` containing a `!command`. The guest needs no host auth file.
+- `osConfig.age.secrets."openrouter-pi".path` evaluates to `/run/agenix/openrouter-pi`; `/run/agenix` points to the active generation. The plaintext is owned by the primary user, mode `0500`, and is not in the Nix store.
+- A live Herdr pane had `HERDR_ENV=1`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH`, and a separate `SSH_AUTH_SOCK`. `herdr api schema --json` confirmed protocol 22 and that **both** report methods accept `resume_argv`, an executable host resume command. Filtering method names alone is not sufficient.
+- This checkout is a linked Git worktree: `.git` points outside the project. Test it separately from a normal clone.
+
+## Architecture and modules
+
+The launcher uses `container run`, not `container machine`, which has host-home integration. A private per-session runtime directory carries individual service sockets. A supervised guest `socat` bridge exposes only guest loopback `127.0.0.1:8080` for inference; Pi uses `http://127.0.0.1:8080/api/v1` with a dummy key and keeps the `openrouter/auto` model. An optional egress bridge listens on guest loopback port 3128. The Herdr extension runs **inside** the guest and talks directly to its filtered UNIX socket. Neither mode needs a network interface, host TCP listener or DNS alias. Fail closed if the required socket transport is unavailable.
+
+| Path (relative to repo)                                                | Responsibility                                                                           |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `home/base/tui/ai/sandbox/default.nix`                                 | Feature gate and shared `agents.sandbox` options; explicitly import internal modules.    |
+| `home/base/tui/ai/sandbox/common/pi-config.nix`                        | Settings, provider, theme, extensions and context shared with `home/base/tui/ai/pi.nix`. |
+| `home/base/tui/ai/sandbox/common/image.nix`                            | Guest closure and config files, image packing and versioned local reference.             |
+| `home/base/tui/ai/sandbox/common/launcher.nix`                         | Project selection, lifecycle, helper supervision and CLI.                                |
+| `home/base/tui/ai/sandbox/common/llm-proxy.nix`, `common/egress.nix`   | Inference service config and named egress profiles.                                      |
+| `home/base/tui/ai/sandbox/backends/darwin.nix`                         | Apple CLI, kernel/init assets, launchd and socket transport.                             |
+| `home/base/tui/ai/sandbox/backends/nixos.nix`                          | Future options and adapter contract only.                                                |
+| `pkgs/agent-herdr-relay/`, `pkgs/agent-llm-proxy/`, `pkgs/default.nix` | Host packages and protocol/policy tests.                                                 |
+
+Shared options cover enable, image packages and extra contents, Pi settings/models/context/extensions, resources, extra mounts, state/runtime paths, egress modes/profiles, trusted host-side project overrides, `llmProxy.keyFile` and Herdr enable/package. The relay's two-method allowlist is fixed. The adapter owns runtime health, image load/identity, mount translation, attached launch, stop/delete and socket transport. Darwin-specific options supply the runtime package, launchd bindings, pinned kernel/init and system config. NixOS stubs name the OCI runtime, isolation driver, user namespace and systemd units. `home/hosts/darwin/mbair.nix` supplies the secret **path**, not its contents. Keep Android/HM 24.05 and other `features.ai.enable` consumers unchanged.
+
+### Inference proxy
+
+Run a user launchd agent on a UNIX socket in a private directory. Start by evaluating Caddy for UNIX listening, streaming and verified upstream TLS, but **VERIFY** safe per-request file-based header substitution before choosing it. Use a small compiled proxy if that contract cannot be met; do not fall back to putting the key in an environment variable. Nginx is viable for streaming but adds no clear benefit for runtime key loading.
+
+Open the ragenix file at request time through its stable path; reject missing/invalid credentials and never write key bytes to config, argv, environment, logs or errors. Reopening the path allows atomic ragenix rotation without a daemon restart. Replace client credentials and forward to a fixed `https://openrouter.ai` upstream over verified TLS. Start with `POST /api/v1/chat/completions` only; disallow redirects, CONNECT and key/account endpoints. Test streaming/cancellation, header stripping, request and concurrency bounds, and sanitized failures. Use a dedicated credit-limited key; access to the socket permits inference and can incur costs even though it cannot disclose the key.
+
+### Egress modes
+
+| Launch mode            | Runtime network                 | Guest access                                                                                                                                                                  |
+| ---------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--net none` (default) | `--network none`, loopback only | Inference plus filtered Herdr status when launched in a pane. Model-only, not a literal air gap from OpenRouter.                                                              |
+| `--net allowlist`      | Same no-NIC setup               | Adds an HTTP(S) forward proxy on a per-session socket, exposed on guest loopback via `HTTP_PROXY`/`HTTPS_PROXY` and lowercase equivalents. Set `NO_PROXY` for guest loopback. |
+
+A bridge or routed network is unnecessary. Proxy variables are convenience, not enforcement; the lack of a route is the boundary. Evaluate tinyproxy first, but require exact host and port checks, denial of IP literals and private/loopback/link-local/metadata destinations, and resolution bound to the connection for both IPv4 and IPv6. If tinyproxy cannot enforce those requirements, use Squid with proven policy or a narrow compiled proxy. Host DNS stays behind the forward proxy; no unrestricted DNS or raw TCP. Do not silently fall back to open internet.
+
+Default allowlist profiles for opt-in launches: `git` (`github.com`, `codeload.github.com`, `api.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`) and `node` (`registry.npmjs.org`). Optional: Python (`pypi.org`, `files.pythonhosted.org`), Rust (`index.crates.io`, `static.crates.io`, `crates.io`), Go (`proxy.golang.org`, `sum.golang.org`), Nix (`cache.nixos.org`). Extend in trusted Nix host config or per launch with `--allow example.com`; never take allowlists from guest-writable project config. Hostname allowances do not make a service read-only or prevent exfiltration.
+
+`npm ci`, `cargo fetch`, `pip` and `go mod` need dependencies cached or an allowlist. Redirects to undeclared CDNs, Git SSH, tools ignoring the proxy, private dependencies needing credentials and tests calling arbitrary APIs fail. Use HTTPS for public git fetches; push from the host. Keep Linux build outputs separate from macOS `node_modules`, `.venv` and compiled targets.
+
+### Mounts, sessions and UX
+
+Mount the canonical project root RW at a stable guest path, preserving the launch subdirectory. Extras are explicit and RO by default; validate canonical sources and mount targets. Never mount `$HOME`, host Pi state, secret directories, host runtime/Nix sockets, or the SSH agent. Do not automatically expose the Git common dir: prefer independent checkouts, or opt in to a narrowly scoped RO Git metadata mount for linked worktree reads. Writable Git operations may not work in that configuration. Use a read-only root, size-limited tmpfs, a non-root guest user, `--cap-drop ALL`, no nested virtualization and explicit environment forwarding only. VERIFY ownership, ACLs and socket permissions rather than assuming UID 501/GID 20 maps directly. Keep host socket directories `0700` and use short socket paths.
+
+Persist transcripts outside the project in a dedicated per-project state directory; set Pi's `--session-dir` explicitly. Keep the agent config/extensions declarative and separate from persistent state; use an ephemeral writable home for runtime files. Optional capped named volumes cache Linux dependencies. Each session gets its own VM, using project slug/hash plus a unique suffix; pane identity is separate from the runtime ID. Prefer separate worktrees for parallel edits, and prevent concurrent writes to the same transcript with slots or an exclusive lease. Project files, transcripts and optional cache survive deletion; tmpfs and runtime sockets do not. Resume with `sandbox pi --resume` or `--continue`; export reviewed JSONL only, preserve guest CWD across hosts or use Pi's fork/relocation flow. Transcripts may contain sensitive project data.
+
+Launcher UX: `sandbox pi [--net none|allowlist] [--allow DOMAIN] [--mount PATH[:ro]] [--cpus N] [--memory SIZE] [-- pi-args]`, plus `sandbox shell` for diagnostics and direct convenience flags for `--resume`, `--continue` and `--session`. Validate host-side `AGENT_SANDBOX_NET`, `AGENT_SANDBOX_CPUS` and `AGENT_SANDBOX_MEMORY`; don't blindly pass environment through. Launch attached with `--rm -it --init`; supervise bridges and release resources on signals and exit. Clean only launcher-owned IDs and stale runtime directories; named caches require explicit GC. Herdr invokes the same host launcher in a pane, not a different container entrypoint.
+
+### Herdr filter
+
+Bake the pinned `herdr-agent-state.ts` into the guest from the Herdr integration asset. The host launcher selects the host socket and pane from its own pane context. Pass `HERDR_ENV=1`, the pane ID and the **guest** relay path only. Outside Herdr, omit all three and the relay. Parse bounded JSON lines and reconstruct upstream requests from a strict schema. Allow exactly `pane.report_agent` and `pane.report_agent_session`; reject mismatched pane IDs and bind all forwarded requests to the launcher's pane. Set fixed `source` and `agent`; validate state (`working`, `blocked`, `idle`) and bounded messages and identifiers. Drop guest `resume_argv`, arbitrary paths and unknown fields; prefer opaque session IDs and test that Herdr accepts them. If a path is needed, use a host-derived validated mapping, not a guest-provided path. Do not enable automated host resume. Only the trusted launcher may send a fixed `pane.release_agent` on exit.
+
+Use bounded connections, rate, line size and timeouts; return sanitized acknowledgements/errors. The extension retries with brief timeouts. If the relay dies, Pi continues, the sidebar may go stale, and a restarted relay picks up fresh reports. Never fall back to forwarding the raw Herdr socket.
+
+## Rollout
+
+Run `just darwin-build mbair` before each switch and `just darwin mbair` when ready. Use `just fmt` and `just fmt-check` for implementation changes. Commands naming `sandbox` or a new Just recipe are planned interfaces, not existing commands. Use disposable projects without secrets until the security checks pass.
+
+### 1. Install Apple container tooling — small
+
+**Goal / Changes:** Add `pkgs.container` to the Home Manager package list in `backends/darwin.nix`, gate it in `sandbox/default.nix` and enable on `home/hosts/darwin/mbair.nix`. Start manually for the first smoke test; then declare startup, runtime config, and pinned kernel/VM-init assets in the backend. Prefer a Nix-fetched kernel and digest-pinned OCI init image loaded locally; verify `container system kernel set --tar` or `--binary` with local assets. On runtime package updates, restart services whose install root has changed.
+
+**Verification:** `container --version` reports 1.5.0. Check `container --help`, `container run --help` and `container image load --help`. `container system start --enable-kernel-install && container system status` starts the bootstrap service. `container run --rm docker.io/library/alpine:latest uname -m` prints `aarch64` without login. Repeat after login/reboot with declared pinned startup.
+
+**Acceptance:** Runtime is installed by Nix, starts without a manual kernel prompt in the declared configuration, and leaves host Pi working.
+
+**Status: done** (on `mbair`, including a reboot test).
+
+- Added `home/base/tui/ai/sandbox/default.nix` with `features.ai.sandbox.enable`, enabled in `home/hosts/darwin/mbair.nix`. `backends/darwin.nix` is imported unconditionally and gates itself with `mkIf`, because `imports` cannot depend on `config`. The Android config evaluates with the sandbox disabled.
+- `backends/darwin.nix` installs `pkgs.container` 1.5.0. It is not on `cache.nixos.org`; the store path must survive GC or it rebuilds from source (~25 min).
+- Kernel: `container system start` fetches `kata-static-3.32.0-arm64.tar.zst` from a URL hardcoded in the apiserver. The backend pins that tarball by sha256 (`8736c054…`, matching the GitHub release digest) and extracts `vmlinux-6.18.35-197-debug` (sha256 `fb2cfb79…`), byte-identical to the CLI's own download.
+- Startup: `container system start` registers `com.apple.container.apiserver` and its plugins with launchd imperatively, and nothing restarts them after reboot. A HM `launchd.agents.sandbox-container-start` (`RunAtLoad`, one-shot) runs `container system start --enable-kernel-install` and `container system kernel set --binary <pinned> --force`. The script embeds the runtime and kernel store paths, so a runtime bump changes the agent and re-runs it on switch.
+- Verified after login and reboot: agent `last exit code = 0`, `container system status` reports `running`, `container run --rm docker.io/library/alpine:latest uname -m` prints `aarch64` without registry login, `pi --version` still reports 1.7.0.
+- Deferred to Step 2: the init image `ghcr.io/apple/containerization/vminit:0.47.0` is still pulled from the registry. Expected digest `sha256:4c1836052eafcbc944c403fb23ded06562962d2402c9dcc651495a32300614df`, recorded in `backends/darwin.nix`.
+- Open: the pinned kernel is the kata **debug** build, matching the CLI default. Decide later whether to switch to the plain `vmlinux-6.18.35-197`.
+
+### 2. Build and import a minimal Nix image — medium
+
+**Goal / Changes:** Add `common/image.nix` and `packages.aarch64-darwin.agent-image-hello` in `flake.nix`. Use a Darwin `dockerTools.streamLayeredImage` packer with `pkgsFor "aarch64-linux"` contents (static hello/BusyBox), explicit arm64 metadata, and a Darwin derivation converting the Docker archive to OCI with Skopeo. For production use an immutable versioned reference, and refuse to let a missing local image trigger an unplanned registry pull.
+
+**Verification:** `nix build --accept-flake-config .#agent-image-hello --dry-run`; inspect the derivations to build, as Linux **substitutions** are expected. Run `nix build --accept-flake-config .#agent-image-hello && container image load --input result`, then `container image list` and `container run --rm --network none localhost/agent-sandbox:hello echo ok`. Expect `ok`.
+
+**Acceptance:** OCI import and arm64 boot work without `--force`, `container init/import`, Docker, or a local Linux builder. Cached Linux closures are enough for the Mac packer. For cache misses prefer a separate native ARM Linux Nix builder and verified artifact or signed cache. If a local builder is needed later, use a dedicated builder VM with SSH and Determinate's `nix.custom.conf`, or transfer the built image; verify trust and a trivial Linux build first. Do not assume Apple BuildKit is a Nix builder or reuse an agent VM as one.
+
+### 3. Verify mounts, TTY and ownership — medium
+
+**Goal / Changes:** Add `common/launcher.nix` and diagnostic shell tooling to the image. Provide `sandbox shell`, minimal mounts and an attached non-root TTY. Test a harmless host UNIX echo service forwarded into the guest before committing to this transport.
+
+**Verification:** In a disposable checkout run `sandbox shell`; inside run `pwd; ls; id; git status; stty size`. Resize the pane and repeat `stty size`. `touch .sandbox-probe` writes to the checkout and `touch /etc/sandbox-probe` fails; `stat -f '%Su:%Sg' .sandbox-probe` on the host reports the intended host owner. Confirm a symlink to an unmounted sentinel does not expose it. Test the linked worktree with explicit RO Git metadata separately. Check the echo socket is reachable as the guest user with `--network none` and the read-only root, and check `container ls -a` for disappearance of the test ID on exit.
+
+**Acceptance:** TTY, checkout writes and socket transport work without mounting home or using an unrestricted network. Do not proceed if socket transport needs a weaker boundary.
+
+### 4. Add the key-injecting host proxy — medium
+
+**Goal / Changes:** Add `common/llm-proxy.nix`, a user launchd service in `backends/darwin.nix`, and `pkgs/agent-llm-proxy/` if required. Pass the key path from `home/hosts/darwin/mbair.nix`; change secret mode to `0400` in `secrets/darwin.nix`. Test against a mock upstream with a fake key first.
+
+**Verification:** `curl --fail-with-body --unix-socket "$HOME/.local/state/agent-sandbox/llm.sock" -H 'Authorization: Bearer sandbox-dummy' -H 'Content-Type: application/json' -d '{"model":"openrouter/auto","messages":[{"role":"user","content":"Reply OK"}]}' http://localhost/api/v1/chat/completions` returns completion JSON. The same socket's `/api/v1/key` must return a local denial. Mock tests confirm header replacement, no redirects and secret rotation/missing-file behavior. Inspect the generated plist and logs using a fake sentinel key; it must not appear in output, environment, argv or the plist. Do not search for the real key by putting it in a command line.
+
+**Acceptance:** Requests authenticate and stream with no guest and no key passed in shell/env or persisted outside the secret mechanism. Only approved inference routes work.
+
+### 5. Validate host Pi through the proxy temporarily — small
+
+**Goal / Changes:** Add a temporary loopback shim in `backends/darwin.nix` (127.0.0.1:18080 only), and a scratch profile generated from the shared HM settings. Set `programs.pi-coding-agent.models.providers.openrouter.baseUrl` and a literal `apiKey`, preserve `openrouter/auto`, and do not copy `auth.json` or host extensions.
+
+**Verification:** With `D` the generated scratch agent directory, run `env -u OPENROUTER_API_KEY PI_OFFLINE=1 PI_CODING_AGENT_DIR="$D" pi --no-session --provider openrouter --model openrouter/auto -p 'Reply OK'` in a disposable CWD with no project Pi config. Expect a completion via the proxy. Check `test ! -e "$D/auth.json"` before launching; afterwards check any Pi-created auth state contains no credentials. Remove the temporary TCP shim when done.
+
+**Acceptance:** Custom URL, model and dummy credential work without host auth; regular host Pi remains unchanged.
+
+### 6. Run Pi in the image — medium
+
+**Goal / Changes:** Refactor `home/base/tui/ai/pi.nix` onto `common/pi-config.nix`; build the production image in `common/image.nix`. Reuse the pinned HM Pi module to generate settings/models/context where the generated file derivations can be realized; check this explicitly. If the Linux HM assembly causes uncached builds, share its option data and render the same files with the Darwin packer, with a parity test against HM output. This is image assembly, not running HM activation in the guest. Bake Pi, Catppuccin theme, AGENTS.md context, Git, ripgrep, jq, Node/Bun, shell/terminfo, CA bundle and bridge tooling. Keep host-only Atuin and Worktrunk integrations out unless separately ported. Set `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR` in the entrypoint. Add `packages.aarch64-darwin.agent-image` and `sandbox pi`.
+
+**Verification:** `nix build --accept-flake-config .#agent-image --dry-run`; then `sandbox pi -- -p 'Reply OK'`. Run interactive `sandbox pi`: check the theme, streaming, a second turn and a simple local shell tool. In `sandbox shell` inspect allowed mounts and variable names, verify no `/run/agenix` or host auth exists, and confirm `curl --max-time 5 https://example.com` fails. Check persisted transcript presence and compare host Pi settings before/after the refactor.
+
+**Acceptance:** Conversation and tools work over the forwarded socket with no direct route; no host credential or sensitive mount is exposed.
+
+### 7. Add the filtered Herdr relay — medium, highest security review
+
+**Goal / Changes:** Add `pkgs/agent-herdr-relay/`, register the package in `pkgs/default.nix`, bake the pinned extension into the image, and supervise a relay per pane/session from the launcher. Pair protocol tests with the Herdr version.
+
+**Verification:** Run `herdr api schema --json`, then `sandbox pi` in a Herdr pane. Confirm working and idle during a turn; exercise blocked using a controlled `herdr:blocked` extension fixture. `herdr api snapshot` corroborates the sidebar. In a relay test against a recording mock Herdr socket, run `printf '%s\n' '{"id":"1","method":"pane.send_text","params":{}}' | socat - UNIX:/run/sandbox/herdr.sock`; expect forbidden and no upstream request. Test cross-pane IDs, forbidden fields (`resume_argv`, arbitrary paths), malformed/oversize frames and an unknown method. Kill the relay during a test session: Pi remains usable; verify fresh reports after restart.
+
+**Acceptance:** Only sanitized status/session reports for the bound pane reach Herdr; the guest never gets raw Herdr access or a host execution channel through resume fields.
+
+### 8. Enforce egress modes — medium
+
+**Goal / Changes:** Add `common/egress.nix`, trusted profile overrides and the per-session proxy socket to `common/launcher.nix`. Leave model-only as default.
+
+**Verification:** Use `sandbox shell --net none`; `curl --max-time 5 -I https://github.com` and `getent hosts github.com` fail. Use `sandbox shell --net allowlist`; `curl --max-time 10 -I https://github.com` succeeds through the proxy, `curl --max-time 5 -I https://example.com` is denied and `curl --noproxy '*' --max-time 5 -I https://github.com` fails. `npm view left-pad version` works with the Node profile. Test host/IP policy with fixtures, including a permitted name resolving to a private IP; direct-IP, IPv6, LAN, DNS and peer access stay unavailable. Inference still works under both modes.
+
+**Acceptance:** Proxy-aware tools can reach only approved destinations and unsetting environment variables does not create a bypass. Errors never enable the default Apple network.
+
+### 9. Session and lifecycle polish — medium
+
+**Goal / Changes:** Extend `common/launcher.nix` with named cache volumes, resume, parallel slots, export/import and launcher-scoped GC. Add `just sandbox-build`, `just sandbox-run` and `just sandbox-shell` in `Justfile`. Update `README.md`, `secrets/README.md` and `home/base/tui/ai/sandbox/README.md`.
+
+**Verification:** `just sandbox-build` twice keeps the same image reference for unchanged inputs. In two Herdr panes start separate sessions; `container ls` shows two IDs. Exit one; only its ID disappears. `sandbox pi --resume` restores the intended transcript in a new VM. Round-trip a reviewed JSONL export in a second checkout/host layout. Verify abort/signal cleanup and that GC preserves active sessions. Run `just fmt-check`.
+
+**Acceptance:** Resume, export and parallel agents work without sharing writable transcript files or mixing pane identities.
+
+### 10. Cut over and preserve CI — small
+
+**Goal / Changes:** Gate host Pi and its auth/Herdr/Worktrunk/Atuin activations in `home/base/tui/ai/pi.nix` and disable only host Pi on `mbair`. Keep the shared module, host Herdr and other AI features. Keep `openrouter-pi` for the proxy, or provision a dedicated scoped replacement before revoking/removing the old key. Back up reviewed transcripts and remove obsolete auth/extension files from the old host agent dir; do not copy that directory into a VM. Distinguish no Pi in active host profiles from historical Nix generations or other independent installs.
+
+**Verification:** In a fresh host shell, `command -v pi` fails while `command -v herdr` succeeds and `sandbox pi` works. Run `just darwin-build mbair` and `nix flake check --accept-flake-config`. For CI parity run `just gen-stubs`, then `nix flake check --all-systems --accept-flake-config --override-input nix-secrets path:./stub-flake-for-ci/nix-secrets --override-input wallpapers path:./stub-flake-for-ci/wallpapers`; also run the workflow's Android activation-package evaluation with those overrides. Keep tests on fake keys/mock endpoints and never switch a host with stub inputs.
+
+**Acceptance:** No active host Pi package or host Pi auth activation; Herdr and sandbox inference work; Darwin, formatting and stub/Android evaluations pass.
+
+## Worktree-first workflow and follow-ons
+
+**V1 — manual worktrees and review (part of Step 9).** Open the project in Herdr, then use the existing Worktrunk actions (`prefix+shift+g` from the default branch, `prefix+shift+c` from the current branch) to open a feature worktree. In its subspace, run `sandbox pi` with that worktree as the only writable project mount. The host owns Git metadata by default; guest Git is optional with the explicit read-only metadata mount from Step 3. Exit Pi, verify that the VM disappears but the worktree and transcript remain, then review with `git status --short` and `git diff HEAD` on the host (inspect untracked files separately). Push and merge manually.
+
+Treat the worktree as durable and the VM as disposable. Resume the original transcript for continuity, or exit Pi and start a fresh session in a new VM on the same worktree for a fresh context window. Pass a short handoff: goal, decisions, files changed, tests run, and next step. For independent review, start a separate agent with the worktree mounted read-only. Verify one writable sandbox per canonical worktree, enforced by a host-side lease, with no concurrent transcript writers. Sequential handoffs do not require multiple live VMs.
+
+**Follow-on A — publish draft PRs.** Add a separate host-side publisher with one operation: publish a reviewable snapshot of the assigned worktree to its recorded feature branch and open or update a draft GitHub PR. Start with host confirmation showing the exact commit, repo, base and destination. Use a scoped host credential, never guest SSH or GitHub credentials; accept only a normal push to the assigned feature ref and enforce protected refs on GitHub without bypass. No force-push, deletion, merge or arbitrary `git`/`gh` arguments. Do not execute worktree-controlled hooks or scripts on the host during publication. Verify first with a test repo: an approved feature PR succeeds; a protected branch, another session's branch, or a non-fast-forward update is denied. Manual review and push remain available.
+
+**Follow-on B — delegate feature setup.** Launch a read-only planner in the parent project. Let it request a branch slug and task brief, not an arbitrary path, shell command or Herdr target. A host broker binds the operation to the registered project and parent Herdr workspace, resolves the base commit, shows a confirmation, creates the worktree, opens its child subspace and starts a new `sandbox pi` with the task brief passed as data. Verify the pinned Worktrunk/Herdr integration can create the subspace programmatically before automating it. Keep this capability separate from the status relay. Acceptance: the new agent reports to its own pane and sees only the new worktree; the parent checkout is unchanged; cancellation or a failed launch is reported without deleting user work. Keep manual creation as fallback. Neither follow-on blocks cutover.
+
+## Security review
+
+Treat the agent, project files, dependencies, extensions and model responses inside the guest as untrusted. Trust macOS, Virtualization.framework, the Apple runtime and vminitd, signed/pinned artifacts, host proxies and the launcher. A microVM is a different boundary than gVisor, not a guarantee against runtime or guest-to-host bugs. Keep the kernel, VM init and runtime patched. Do not enable nested virtualization, Rosetta, SSH forwarding or privileged modes unnecessarily.
+
+- **Inference and egress:** The model proxy still permits spending and disclosure of anything the agent can read. A CONNECT allowlist limits destinations, not what can be uploaded there. Apply provider budgets and do not mount sensitive projects or secrets merely because general networking is disabled.
+- **Herdr:** Status can be spoofed by guest code, but only for its own pane. Any change to the Herdr schema or extension requires replaying allowlist tests; never expose executable resume fields or arbitrary host paths.
+- **Writable project:** The agent can change `.envrc`, build scripts, editor settings and hooks, or create symlinks that host tools later resolve differently. Review changes (and untracked files) before running host tools. Prefer disposable clones and use RO mounts for inspection. Do not run host automation over agent-writable scripts or transcripts. A symlink in the guest must not make an unmounted host path accessible; explicitly test this and reject overbroad launch-time mount sources.
+- **State and terminal:** Sessions are untrusted data and may contain secrets or hostile content. Review exports and import only transcript data. Do not treat sidebar status or TTY output as authorization; review clipboard/OSC integrations before enabling them.
+
+## Future NixOS backend
+
+Reuse the image definition, declarative Pi files, inference/egress policy, compiled proxies, relay tests, launcher UX and session layout. Build the Linux closure natively and use OCI import or a Docker archive directly when supported. Replace Apple CLI calls with a rootless Podman adapter using the selected Kata/gVisor driver; do not claim equivalent isolation until the driver passes the mount, user namespace, socket and no-route tests. Ordinary bind-mounted UNIX sockets may work on a shared kernel but must not be assumed to cross a Kata VM: supply a verified transport or refuse to launch. Translate UID/user-namespace settings (evaluate `--userns=keep-id`), attach/cleanup, and replace launchd agents with systemd user units. Supply the platform's ragenix/agenix/runtime secret path through the same option. No NixOS implementation in this rollout.
+
+## Decisions
+
+| Alternative                                                  | Decision                                                                                                                                                                            |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lima, Colima, Podman machine on macOS                        | Not the agent runtime: normally one shared Linux VM rather than one VM per session. A dedicated Linux builder is a separate concern.                                                |
+| Docker Desktop / Docker Sandboxes (`sbx`)                    | Not chosen: doesn't meet the requested runtime/install/account constraints.                                                                                                         |
+| Host TCP alias plus PF, or a routed bridge plus `HTTP_PROXY` | Not the default: fragile lifecycle or direct egress unless independently enforced. Use no-NIC plus sockets instead.                                                                 |
+| Real key in guest, or TLS MITM with custom CAs               | Rejected: guest-readable credentials or unnecessary trust machinery. Pi supports a custom URL.                                                                                      |
+| Raw Herdr socket or generic forwarding                       | Rejected: full host pane authority. A method/field/pane filter is required.                                                                                                         |
+| Linux builder by default / Dockerfile via BuildKit           | Not needed for cached Linux inputs and Darwin assembly. Keep a trusted Linux build fallback for cache misses.                                                                       |
+| Caddy vs nginx vs compiled proxy                             | Prefer declarative Caddy only if runtime file/allowlist/streaming contract is demonstrated; otherwise choose a minimal compiled proxy. Nginx has no clear secret-loading advantage. |
+| Tinyproxy vs Squid                                           | Use the smallest proxy that validates both the hostname and actual destination; reject candidates failing the egress tests.                                                         |
+| One container per project / whole Pi home in a volume        | Rejected: mixes pane identity or executable state. One VM per session, persist transcripts separately.                                                                              |
+
+## Open questions / VERIFY
+
+1. Apple runtime: local init provisioning (kernel pinning and launchd startup across reboot are done, see Step 1); OCI load annotation/digest behavior; guest UID, ACLs and forwarded socket permissions under `--network none` and `--read-only`; TTY resize, cleanup and optional named-volume behavior on macOS 27.
+2. Nix: full guest closure cache coverage at the locked revision, HM-generated file realization on the Mac, and the Determinate builder/trust procedure if needed. Do not assume a newer Determinate local builder meets the no-login requirement without checking it.
+3. Proxy: Caddy's runtime file-loading semantics (do not assume `{file.*}`), rotation behavior, exact Pi endpoint and streaming compatibility, and proxy environment/`NO_PROXY` handling. Verify tinyproxy/Squid options from the pinned version against the destination-policy tests.
+4. Pi: config/auth schema and lookup order are source-verified; still exercise model selection, `openrouter/auto`, session persistence, project overrides, and theme/extension loading on the guest binary.
+5. Herdr: protocol and live pane variables are verified; test opaque ID handling, the packaged extension path, blocked-state fixture, failure recovery and optional keybinding syntax against Herdr 0.9.5.
+
+Review first: socket/no-network feasibility (Steps 1–3), then the Herdr filter (7), network policy (8), and secret proxy (4). Leave host Pi enabled until all acceptance gates pass.
