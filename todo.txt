@@ -15,3 +15,5 @@ x 2026-10-28 Reorganize home/ into base/core (always-on essentials), base/tui + 
     Context: home/base/tui/herdr/default.nix sets toast.delivery = "system"; system toasts don't fire on macOS (needs macOS-specific notification mechanism). Prior discussion: PR #70 review, 2026-10-31.
 x 2026-11-13 2026-10-31 Investigate and set up AI integration for Neovim (nvf: copilot/codecompanion/avante or minuet) +nvf @ai @neovim
 (B) 2026-10-31 Go through the nix-on-droid options list and decide which to enable +nix-on-droid @config https://nix-community.github.io/nix-on-droid/nix-on-droid-options.html#sec-usage
+2026-12-07 Display the Wi-Fi SSID in SketchyBar when macOS redacts it from ipconfig +sketchybar @macos
+    Context: Try a CoreWLAN helper with Location Services permission. Keep the IP-only fallback when the SSID is unavailable.

@@ -87,7 +87,6 @@
         "anki"
 
         # tools
-        "stats" # beautiful system status monitor in menu bar
         "monitorcontrol"
         "balenaetcher"
         "rustdesk"
@@ -96,7 +95,6 @@
         "protonvpn"
         "hiddenbar" # menu bar organizer
         "kde-connect"
-        "creality-print"
 
         # fonts
         "font-sf-pro"

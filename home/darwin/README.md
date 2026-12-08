@@ -1,6 +1,6 @@
 # Darwin home stack
 
-`default.nix` combines shared identity, core, TUI, and GUI modules with the macOS-only modules in this directory. These include AeroSpace, SketchyBar, and the `ghgrab` repository browser.
+`default.nix` combines shared identity, core, TUI, and GUI modules with the macOS-only modules in this directory. The macOS-only modules include AeroSpace and SketchyBar. The `ghgrab` repository browser comes from the shared TUI modules when the package is available.
 
 ## Configuration boundaries
 

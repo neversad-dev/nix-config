@@ -61,14 +61,32 @@ source "$ITEM_DIR/apple.sh" 2
 source "$ITEM_DIR/spaces.sh"
 source "$ITEM_DIR/front_app.sh"
 
-# -- Right Side Of Notch Items --
-source $ITEM_DIR/media.sh
-
-# -- RIGHT Side Items --
-source "$ITEM_DIR/input_source.sh"
+# -- RIGHT Side Items (added right to left) --
 source "$ITEM_DIR/time.sh"
 source "$ITEM_DIR/calendar.sh"
+sketchybar --add item status_group_gap_date right \
+  --set status_group_gap_date width=6 icon.drawing=off label.drawing=off
 source "$ITEM_DIR/stats.sh"
+source "$ITEM_DIR/network.sh"
+sketchybar --add item status_group_gap right \
+  --set status_group_gap width=6 icon.drawing=off label.drawing=off
+source "$ITEM_DIR/volume.sh"
+source "$ITEM_DIR/battery.sh"
+source "$ITEM_DIR/input_source.sh"
+
+STATUS_BACKGROUND=(
+  background.drawing=on
+  background.color="$BG_SEC_COLR"
+  background.border_width=0
+  background.height=26
+  background.corner_radius=10
+)
+
+sketchybar --add bracket status_group stats_ip stats_ip_heading \
+  '/^stats_cpu/' '/^stats_ram/' '/^stats_ssd/' \
+  --set status_group "${STATUS_BACKGROUND[@]}" \
+  --add bracket controls_group input_source stats_battery volume \
+  --set controls_group "${STATUS_BACKGROUND[@]}"
 
 sketchybar --hotload on
 

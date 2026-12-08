@@ -5,7 +5,7 @@
 }:
 with lib; {
   config = {
-    homebrew.brews = ["sketchybar"];
+    homebrew.brews = ["sketchybar" "switchaudio-osx"];
 
     fonts.packages = with pkgs; [
       sketchybar-app-font

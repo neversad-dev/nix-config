@@ -1,7 +1,14 @@
 #!/bin/bash
 
 CALENDAR=(
-  width=94
+  # Reserve 6px on the time side.
+  width=88
+  label.width=88
+  label.align=center
+  label.padding_left=0
+  label.padding_right=6
+  background.padding_left=0
+  background.padding_right=0
   update_freq=60
   icon=􀧞
   icon.drawing=off
