@@ -9,7 +9,11 @@
 
   # home manager specific feature flags
   features = {
-    ai.enable = true;
+    ai = {
+      enable = true;
+      # Per-project agent sandboxes on Apple `container` microVMs.
+      sandbox.enable = true;
+    };
     theme.catppuccin.enable = true;
     cli = {
       neovim.enable = true;
