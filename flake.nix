@@ -212,6 +212,10 @@
         agent-image-hello = import ./home/base/tui/ai/sandbox/common/image.nix {
           inherit pkgs linuxPkgs;
         };
+        agent-image-diagnostic = import ./home/base/tui/ai/sandbox/common/image.nix {
+          inherit pkgs linuxPkgs;
+          diagnostic = true;
+        };
       });
 
     # Format the nix code in this flake

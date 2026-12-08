@@ -13,6 +13,7 @@ in {
   # itself with mkIf instead.
   imports = [
     ./backends/darwin.nix
+    ./common/launcher.nix
   ];
 
   options.features.ai.sandbox = {

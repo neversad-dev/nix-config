@@ -110,6 +110,14 @@ Run `just darwin-build mbair` before each switch and `just darwin mbair` when re
 
 **Acceptance:** TTY, checkout writes and socket transport work without mounting home or using an unrestricted network. Do not proceed if socket transport needs a weaker boundary.
 
+**Status: done** (on `mbair`). Tested in four manual phases.
+
+- `sandbox shell` lives in `common/launcher.nix`; a `diagnostic = true` variant of the shared image builder in `common/image.nix` adds BusyBox applets, static git, socat and `/run/sandbox/`. The tag is derived from the rootfs hash and the launcher loads the exact archive — a missing tag never falls back to the registry.
+- The launcher runs `--rm --init -it --network none --read-only --cap-drop ALL --user $(id -u):$(id -g)` and mounts only the project: the git toplevel (or CWD outside a repo) read-write at `/workspace`, preserving the launch subdirectory. Nothing else is mounted; TTY resize propagates (`stty size`); `container ls -a` is empty after exit; `touch /workspace/x` works while the read-only root rejects writes; guest-created files carry the host owner's uid/gid.
+- Linked worktrees fail closed: the `.git` gitfile points at an absolute host path that does not exist in the guest, so `git status` errors out with no repository accessible. The opt-in `sandbox shell --git-metadata` mounts only the common `.git` directory read-only at `/git` and sets `GIT_DIR`/`GIT_WORK_TREE`/`GIT_OPTIONAL_LOCKS=0`/`GIT_PAGER=cat`. Read operations (`status`, `log`) work; index writes fail on the read-only mount; the owning repository's working tree is never mounted. Known side effect: sibling worktree names become visible read-only under `/git/worktrees/` — inherent to mounting the common dir; use independent clones where that is unacceptable.
+- Socket transport verified with a host socat echo fixture (`sandbox echo`) and `sandbox shell --test-socket PATH`, which forwards it to `/run/sandbox/echo.sock`. `ping` round-tripped with `--network none`, a read-only root and a non-root guest. Observed on Apple container 1.5.0 (re-verify on upgrades): forwarding goes over vsock via `-v HOST_SOCKET:GUEST_SOCKET`, and the guest-side socket appears root-owned carrying the host socket's mode bits, so the host socket needed mode `0666` for non-root guest access; bind mounts for directories use `--mount type=bind,...`. Keep the production proxy socket in a `0700` per-session directory.
+- Symlink-escape test: symlinks in the project pointing at unmounted host paths (`/tmp/...`, `~/.ssh`) do not resolve in the guest.
+
 ### 4. Add the key-injecting host proxy — medium
 
 **Goal / Changes:** Add `common/llm-proxy.nix`, a user launchd service in `backends/darwin.nix`, and `pkgs/agent-llm-proxy/` if required. Pass the key path from `home/hosts/darwin/mbair.nix`; change secret mode to `0400` in `secrets/darwin.nix`. Test against a mock upstream with a fake key first.
@@ -211,4 +219,4 @@ Reuse the image definition, declarative Pi files, inference/egress policy, compi
 4. Pi: config/auth schema and lookup order are source-verified; still exercise model selection, `openrouter/auto`, session persistence, project overrides, and theme/extension loading on the guest binary.
 5. Herdr: protocol and live pane variables are verified; test opaque ID handling, the packaged extension path, blocked-state fixture, failure recovery and optional keybinding syntax against Herdr 0.9.5.
 
-Review first: socket/no-network feasibility (Steps 1–3), then the Herdr filter (7), network policy (8), and secret proxy (4). Leave host Pi enabled until all acceptance gates pass.
+Review first: socket/no-network feasibility (Steps 1–3, done), then the Herdr filter (7), network policy (8), and secret proxy (4). Leave host Pi enabled until all acceptance gates pass.
