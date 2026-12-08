@@ -31,12 +31,19 @@ with lib; let
 
   containerBin = "${pkgs.container}/bin/container";
 
-  # Idempotent: starts the apiserver (launchd job com.apple.container.apiserver)
-  # and points the default kernel at the pinned build. Re-runs on every login
-  # and whenever this script's store path changes (i.e. on runtime/kernel bumps).
+  # Apple's Linux runtime boots containers with this init image. Pin the OCI
+  # index digest and preload it into Apple's content store so a missing local
+  # image cannot silently trigger a registry fetch at first run.
+  vminitImage = import ../common/vminit.nix {inherit pkgs;};
+
+  # Idempotent: starts the apiserver (launchd job com.apple.container.apiserver),
+  # preloads the pinned vminit image, and points the default kernel at the
+  # pinned build. Re-runs on every login and whenever this script's store path
+  # changes (i.e. on runtime/kernel/vminit bumps).
   startScript = pkgs.writeShellScript "sandbox-container-start" ''
     set -eu
     ${containerBin} system start --enable-kernel-install
+    ${containerBin} image load --input ${vminitImage}
     ${containerBin} system kernel set --arch arm64 --binary ${kernel}/${kernelName} --force
   '';
 in {
@@ -63,9 +70,8 @@ in {
       };
     };
 
-    # Expected digest of the init image (ghcr.io/apple/containerization/vminit:0.47.0).
-    # Not pinned yet: Step 2 loads this exact digest locally. Recorded so a
-    # drift in the registry is detectable.
-    # sha256:4c1836052eafcbc944c403fb23ded06562962d2402c9dcc651495a32300614df
+    # vminit is preloaded from a fixed-output OCI archive in common/vminit.nix.
+    # Apple's CLI has no `system property set`; preloading the exact digest is
+    # what prevents a registry fetch for the default init image.
   };
 }

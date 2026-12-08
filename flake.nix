@@ -199,10 +199,20 @@
 
     # Standalone Neovim package: `nix run github:neversad-dev/nix-config`
     # (or `.#nvim` / `.#default` explicitly)
-    packages = forAllSystems (system: {
-      default = neovimFor system;
-      nvim = neovimFor system;
-    });
+    packages = forAllSystems (system: let
+      pkgs = pkgsFor system;
+      linuxPkgs = pkgsFor "aarch64-linux";
+    in
+      {
+        default = neovimFor system;
+        nvim = neovimFor system;
+      }
+      // lib.optionalAttrs (system == "aarch64-darwin") {
+        # Minimal image for Apple `container` smoke tests.
+        agent-image-hello = import ./home/base/tui/ai/sandbox/common/image.nix {
+          inherit pkgs linuxPkgs;
+        };
+      });
 
     # Format the nix code in this flake
     formatter = forAllSystems (

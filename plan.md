@@ -83,7 +83,7 @@ Run `just darwin-build mbair` before each switch and `just darwin mbair` when re
 - Kernel: `container system start` fetches `kata-static-3.32.0-arm64.tar.zst` from a URL hardcoded in the apiserver. The backend pins that tarball by sha256 (`8736c054…`, matching the GitHub release digest) and extracts `vmlinux-6.18.35-197-debug` (sha256 `fb2cfb79…`), byte-identical to the CLI's own download.
 - Startup: `container system start` registers `com.apple.container.apiserver` and its plugins with launchd imperatively, and nothing restarts them after reboot. A HM `launchd.agents.sandbox-container-start` (`RunAtLoad`, one-shot) runs `container system start --enable-kernel-install` and `container system kernel set --binary <pinned> --force`. The script embeds the runtime and kernel store paths, so a runtime bump changes the agent and re-runs it on switch.
 - Verified after login and reboot: agent `last exit code = 0`, `container system status` reports `running`, `container run --rm docker.io/library/alpine:latest uname -m` prints `aarch64` without registry login, `pi --version` still reports 1.7.0.
-- Deferred to Step 2: the init image `ghcr.io/apple/containerization/vminit:0.47.0` is still pulled from the registry. Expected digest `sha256:4c1836052eafcbc944c403fb23ded06562962d2402c9dcc651495a32300614df`, recorded in `backends/darwin.nix`.
+- vminit: `ghcr.io/apple/containerization/vminit:0.47.0` is pinned by digest `sha256:4c1836052eafcbc944c403fb23ded06562962d2402c9dcc651495a32300614df` in `common/vminit.nix` and preloaded into Apple's content store by `sandbox-container-start`. Apple's CLI has no `system property set`; preloading the exact digest is the pinning mechanism.
 - Open: the pinned kernel is the kata **debug** build, matching the CLI default. Decide later whether to switch to the plain `vmlinux-6.18.35-197`.
 
 ### 2. Build and import a minimal Nix image — medium
@@ -93,6 +93,14 @@ Run `just darwin-build mbair` before each switch and `just darwin mbair` when re
 **Verification:** `nix build --accept-flake-config .#agent-image-hello --dry-run`; inspect the derivations to build, as Linux **substitutions** are expected. Run `nix build --accept-flake-config .#agent-image-hello && container image load --input result`, then `container image list` and `container run --rm --network none localhost/agent-sandbox:hello echo ok`. Expect `ok`.
 
 **Acceptance:** OCI import and arm64 boot work without `--force`, `container init/import`, Docker, or a local Linux builder. Cached Linux closures are enough for the Mac packer. For cache misses prefer a separate native ARM Linux Nix builder and verified artifact or signed cache. If a local builder is needed later, use a dedicated builder VM with SSH and Determinate's `nix.custom.conf`, or transfer the built image; verify trust and a trivial Linux build first. Do not assume Apple BuildKit is a Nix builder or reuse an agent VM as one.
+
+**Status: done** (on `mbair`).
+
+- Added `home/base/tui/ai/sandbox/common/image.nix` and `packages.aarch64-darwin.agent-image-hello`.
+- The Darwin packer uses `dockerTools.streamLayeredImage` with `architecture = "arm64"` and cached static `aarch64-linux` hello/BusyBox outputs. A Darwin-built symlink farm provides `/bin`; no Linux builder is required.
+- The Docker archive is converted to an OCI-layout tar with Skopeo using a local `insecureAcceptAnything` policy (no registry access or signatures involved in the conversion). The image reference is `localhost/agent-sandbox:hello` with `org.opencontainers.image.ref.name` set by Skopeo.
+- Verified: `nix build --accept-flake-config .#agent-image-hello --dry-run` (Linux outputs were substitutions), `nix build --accept-flake-config .#agent-image-hello`, `container image load --input result`, `container image list`, and `container run --rm --network none localhost/agent-sandbox:hello echo ok` printed `ok`.
+- vminit is pinned separately in `common/vminit.nix` as a fixed-output OCI archive (`sha256:4c1836052eafcbc944c403fb23ded06562962d2402c9dcc651495a32300614df`) and preloaded by `sandbox-container-start`; Apple's CLI has no `system property set`, so the preload is the pinning mechanism. `just darwin-build mbair` passes; the configuration has not been switched yet.
 
 ### 3. Verify mounts, TTY and ownership — medium
 
