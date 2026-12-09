@@ -33,9 +33,11 @@
         mode = "0400";
         owner = myvars.primaryUser;
       };
+      # Read at request time by the agent sandbox inference proxy. Owner read
+      # only: the proxy runs as this user and never needs to execute it.
       "openrouter-pi" = {
         file = "${nix-secrets}/shared/openrouter-pi.age";
-        mode = "0500";
+        mode = "0400";
         owner = myvars.primaryUser;
       };
     };

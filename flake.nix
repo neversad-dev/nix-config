@@ -206,6 +206,9 @@
       {
         default = neovimFor system;
         nvim = neovimFor system;
+        # Key-injecting inference proxy for the agent sandbox (pure Go,
+        # standard library only; tests use mock endpoints).
+        agent-llm-proxy = pkgs.agent-llm-proxy;
       }
       // lib.optionalAttrs (system == "aarch64-darwin") {
         # Minimal image for Apple `container` smoke tests.

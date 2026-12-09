@@ -14,6 +14,7 @@ in {
   imports = [
     ./backends/darwin.nix
     ./common/launcher.nix
+    ./common/llm-proxy.nix
   ];
 
   options.features.ai.sandbox = {

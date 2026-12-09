@@ -1,4 +1,8 @@
-{mylib, ...}: {
+{
+  mylib,
+  osConfig,
+  ...
+}: {
   imports = [
     (mylib.relativeToRoot "hosts/mbair/features.nix") # global feature flags
     ../../darwin
@@ -12,7 +16,12 @@
     ai = {
       enable = true;
       # Per-project agent sandboxes on Apple `container` microVMs.
-      sandbox.enable = true;
+      sandbox = {
+        enable = true;
+        # Path of the agenix secret, never its contents. The inference proxy
+        # reopens this file per request so rotation needs no restart.
+        llmProxy.keyFile = osConfig.age.secrets."openrouter-pi".path;
+      };
     };
     theme.catppuccin.enable = true;
     cli = {

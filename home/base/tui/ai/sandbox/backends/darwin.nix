@@ -46,6 +46,17 @@ with lib; let
     ${containerBin} image load --input ${vminitImage}
     ${containerBin} system kernel set --arch arm64 --binary ${kernel}/${kernelName} --force
   '';
+
+  # Always the in-repo Go proxy. There is no fallback to another server and no
+  # code path that puts the key in argv, an environment variable or a file the
+  # guest can read: only the fixed upstream origin is reachable.
+  llmProxy = cfg.llmProxy.package;
+  llmProxyArgs = [
+    "--socket"
+    cfg.llmProxy.socketPath
+    "--key-file"
+    cfg.llmProxy.keyFile
+  ];
 in {
   config = mkIf (cfg.enable && pkgs.stdenv.hostPlatform.isDarwin) {
     # Apple's `container` CLI (nixpkgs `container`, Swift build).
@@ -73,5 +84,30 @@ in {
     # vminit is preloaded from a fixed-output OCI archive in common/vminit.nix.
     # Apple's CLI has no `system property set`; preloading the exact digest is
     # what prevents a registry fetch for the default init image.
+
+    # Keep the socket directory and log file private to the user. launchd
+    # cannot open a log file in a directory that does not exist yet, so this
+    # runs before the agent is loaded.
+    home.activation.sandboxStateDir = lib.hm.dag.entryAfter ["writeBoundary"] ''
+      run mkdir -p ${escapeShellArg (dirOf cfg.llmProxy.socketPath)} ${escapeShellArg (dirOf cfg.llmProxy.logFile)}
+      run chmod 0700 ${escapeShellArg (dirOf cfg.llmProxy.socketPath)} ${escapeShellArg (dirOf cfg.llmProxy.logFile)}
+    '';
+
+    # Key-injecting inference proxy on a host UNIX socket. The secret is read
+    # from agenix at request time; restarting this agent is not required to
+    # rotate it. RunAtLoad makes the socket available after login, and the
+    # KeepAlive dict restarts it only after an unsuccessful exit.
+    launchd.agents.sandbox-llm-proxy = {
+      enable = true;
+      config = {
+        ProgramArguments = [(lib.getExe llmProxy)] ++ llmProxyArgs;
+        RunAtLoad = true;
+        KeepAlive = {SuccessfulExit = false;};
+        ProcessType = "Background";
+        ThrottleInterval = 10;
+        StandardOutPath = cfg.llmProxy.logFile;
+        StandardErrorPath = cfg.llmProxy.logFile;
+      };
+    };
   };
 }
