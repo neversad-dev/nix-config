@@ -14,6 +14,7 @@ Personal macOS and Android configurations built with [nix-darwin](https://github
 - **Layered home modules** (`base/core`, `base/tui`, `base/gui`) with optional programs controlled by `features.*` flags.
 - **Catppuccin Mocha** across supported applications.
 - **Encrypted machine secrets** managed with agenix/ragenix and a private `nix-secrets` input.
+- **Per-project agent sandboxes** on macOS: one Apple `container` microVM per Pi session, no NIC by default, with host-side inference and Herdr status bridges.
 - **Standalone Neovim package** built from the in-repository nvf modules.
 
 The Linux home stacks are reserved for future NixOS hosts; no Linux system or standalone Home Manager host is currently configured.
@@ -62,6 +63,21 @@ The Cachix caches let Nix download signed, prebuilt packages instead of building
 
 Future switches update the cache file; you do not need to add the include again. Keep the include in `nix.custom.conf`, not the installer-managed `nix.conf`.
 
+### Sandboxed Pi on `mbair`
+
+`sandbox` runs Pi in a disposable Apple `container` microVM per session. Only the current project is mounted read-write; the guest has no network interface by default. Inference goes through a host proxy on a UNIX socket, so the OpenRouter key never enters the guest. See [Agent sandbox](home/base/tui/ai/sandbox/README.md) for the security model and the [`plan.md`](plan.md) rollout.
+
+```bash
+just sandbox-build         # build the image and print its immutable reference
+just sandbox-run           # sandboxed Pi in the current project
+just sandbox-shell         # diagnostic shell in the same isolation
+sandbox pi --cache         # opt in to a per-project dependency cache volume
+sandbox ls                 # transcripts for this project (slot and file)
+sandbox gc                 # stale leases and orphaned sandbox VMs
+```
+
+Host Pi remains available during the rollout; Step 10 of the plan removes it once the sandbox acceptance gates pass.
+
 The Neovim package can also be selected remotely with `nix run github:neversad-dev/nix-config`; see the private-input caveat above.
 
 ## Hosts and outputs
@@ -108,16 +124,17 @@ The Neovim package can also be selected remotely with `nix run github:neversad-d
 
 ## Documentation
 
-| Topic                      | Guide                                         |
-| -------------------------- | --------------------------------------------- |
-| Bootstrap or add a host    | [Hosts](hosts/README.md)                      |
-| Home Manager composition   | [Home modules](home/README.md)                |
-| Feature flags and identity | [Variables](vars/README.md)                   |
-| Secret enrollment          | [Secrets](secrets/README.md)                  |
-| Android constraints        | [nix-on-droid](hosts/android/README.md)       |
-| Neovim and CodeCompanion   | [Neovim](home/base/tui/neovim/README.md)      |
-| Local helper functions     | [Library](lib/README.md)                      |
-| CI behavior                | [GitHub Actions](.github/workflows/README.md) |
+| Topic                      | Guide                                               |
+| -------------------------- | --------------------------------------------------- |
+| Bootstrap or add a host    | [Hosts](hosts/README.md)                            |
+| Home Manager composition   | [Home modules](home/README.md)                      |
+| Feature flags and identity | [Variables](vars/README.md)                         |
+| Secret enrollment          | [Secrets](secrets/README.md)                        |
+| Agent sandbox on macOS     | [Agent sandbox](home/base/tui/ai/sandbox/README.md) |
+| Android constraints        | [nix-on-droid](hosts/android/README.md)             |
+| Neovim and CodeCompanion   | [Neovim](home/base/tui/neovim/README.md)            |
+| Local helper functions     | [Library](lib/README.md)                            |
+| CI behavior                | [GitHub Actions](.github/workflows/README.md)       |
 
 Package channels are defined in `flake.nix` and `overlays/default.nix`: macOS uses unstable by default with `pkgs.stable` for the 26.05 fallback; Android uses 24.05 with selected `pkgs.nixos2511` packages. Project tasks live in `todo.txt`, managed with `just todo` and related recipes.
 

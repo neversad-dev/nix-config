@@ -142,6 +142,21 @@ out of the Nix store and separate from pi. The ciphertext must exist in the
 pinned input before deployment; CI stubs are evaluation-only.
 See [Neovim usage](../home/base/tui/neovim/README.md#codecompanion-and-pi).
 
+## Agent sandbox and the pi key
+
+The macOS agent sandbox (`sandbox pi`) never copies `openrouter-pi` into the
+guest. A host launchd inference proxy reads the decrypted ragenix path at
+request time, replaces client credentials and forwards only
+`POST /api/v1/chat/completions` to `https://openrouter.ai`. The guest gets a
+dummy key and a loopback bridge to that proxy socket.
+
+Because the file is opened per request, rotating the key with
+`agenix -e shared/openrouter-pi.age` takes effect without restarting the proxy
+or a running sandbox. Keep the secret declared on every Darwin host that may
+run `sandbox pi`; the host reads `osConfig.age.secrets."openrouter-pi".path`,
+not the ciphertext. Removing the host Pi package (plan Step 10) does not remove
+this secret while the sandbox still uses it.
+
 ## GitHub CLI token
 
 `home/base/core/git/gh.nix` enables `gh` with SSH for Git operations, preserving

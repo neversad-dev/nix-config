@@ -200,6 +200,27 @@ An explicit `--net all` mode attaches Apple's `default` NAT network without the 
 
 **Acceptance:** Resume, export and parallel agents work without sharing writable transcript files or mixing pane identities.
 
+**Status: done** (on `mbair`).
+
+Verified on `mbair`:
+
+- `just fmt-check` passes (alejandra, prettier, shfmt, taplo), `just darwin-build mbair` builds the system, and `just sandbox-build` twice reports the same immutable ref (`localhost/agent-sandbox:pi-bq4f92vv44f694x8jw7pm2nd64b74j8k`). The Home Manager `sandbox` derivation builds, including its `writeShellApplication` shellcheck pass.
+- `sandbox ls`, `ls --slot`, `export --slot`, `import --slot` and `gc` were exercised against real state: imports refuse overwrites and non-`.jsonl` files, list/export/import are slot-scoped, and a real transcript round-tripped byte-for-byte into a second project directory.
+- Pi 1.7.0 `--session <path|id>` resolves IDs through `SessionManager.findById/list` under `--session-dir` (`dist/main.js:resolveSessionPath`). The launcher rejects `/` and leading `.`, so the argument cannot become a path.
+- `sandbox pi --continue` and `sandbox pi --resume` both opened and rendered the previous transcript inside a fresh VM.
+- The cache-volume path was validated with the built image: a 4 GiB volume is created once, prepared as guest root through `/bin/busybox`, then writable as the host uid/gid. `gc` preserves cache volumes by default; `gc --caches` refuses while sessions are live or running and deletes idle cache volumes.
+- Two concurrent `sandbox pi --slot 0/1` runs held two leases and two VMs; TERM to one released only its lease and VM while the other continued. TERM to a wrapper stops/deletes its VM and removes its lease and relay-socket directory. `sandbox shell` with piped stdin runs, and TERM cleans up its VM. This required running `container run` in the background and preserving stdin on fd 9: a foreground child defers traps until it exits, and an asynchronous child otherwise gets `/dev/null` for stdin.
+- `sandbox gc` preserved a running session's VM and lease, removed a synthetic stale lease/socket directory, and kept cache volumes until `gc --caches`.
+
+- `sandbox pi` gained `--resume/-r`, `--continue/-c` and `--session ID`; IDs containing `/` or starting with `.` are rejected. `--slot 0-9` gives each slot its own `sessions-N` directory and `active-N` lease, which records the PID. Slot 0 keeps the existing layout. `$state/root` records the canonical project path.
+- `--cache` attaches a size-capped (4 GiB) per-project `sandbox-cache-<project hash>` volume at `/cache`, with npm, pip, Cargo, Go, Bun, Yarn, uv and `XDG_CACHE_HOME` pointed inside it. Preparation runs once in a root, no-network, read-only-image container; the session itself still runs as the host uid/gid. Cache volumes survive VM deletion and are removed only by `sandbox gc --caches`.
+- `sandbox ls` prints `slot<TAB>file` across all slots (or bare names with `--slot N`); `export`/`import` accept `--slot N` and default to slot 0. `import` copies regular files only, with no symlinks and no overwrites.
+- `sandbox gc` removes leases whose PID is dead. It deletes `sandbox-pi-*` VMs only when no live lease exists, removes launcher-owned `/tmp/sbh.*`/`sbe.*` dirs once their recorded wrapper PID is gone (falling back to the empty-dir check for older dirs), keeps cache volumes by default and deletes them only with `--caches` when no session is running.
+- Terminal restore: a guest TUI killed from outside cannot disable its terminal modes, which left mouse reporting active in the host pane. When a session with a TTY ends non-zero (signal, kill, crash), the launcher now resets mouse reporting, focus events, bracketed paste, synchronized output, the alternate screen and keyboard protocol flags, shows the cursor, and restores the saved `stty` state. Clean exits are untouched. Verified under a pty: one reset after external TERM, none after a clean exit.
+- `sandbox shell` VMs are named `sandbox-shell-<uuid>`, so cleanup stops them by name like Pi sessions; previously a killed shell client could leave its VM running. `sandbox gc` deletes `sandbox-shell-*` VMs when no `sandbox shell` launcher is running.
+- Relay and egress socket directories record the launcher PID. `container run` executes in the background under `wait` so `INT`/`TERM` can stop and delete the VM instead of deferring cleanup until the client exits.
+- Added the `just sandbox-build/sandbox-run/sandbox-shell` recipes, `home/base/tui/ai/sandbox/README.md`, a top-level `README.md` section and a `secrets/README.md` note on key rotation.
+
 ### 10. Cut over and preserve CI — small
 
 **Goal / Changes:** Gate host Pi and its auth/Herdr/Worktrunk/Atuin activations in `home/base/tui/ai/pi.nix` and disable only host Pi on `mbair`. Keep the shared module, host Herdr and other AI features. Keep `openrouter-pi` for the proxy, or provision a dedicated scoped replacement before revoking/removing the old key. Back up reviewed transcripts and remove obsolete auth/extension files from the old host agent dir; do not copy that directory into a VM. Distinguish no Pi in active host profiles from historical Nix generations or other independent installs.

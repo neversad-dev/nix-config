@@ -60,6 +60,22 @@ darwin-build host="":
 darwin-debug host="":
   nh darwin switch . --verbose{{ if host != "" { " -H " + host } else { "" } }}
 
+# Build the sandbox production image and print its immutable reference
+[group('sandbox')]
+sandbox-build:
+  nix build --accept-flake-config .#agent-image --print-out-paths
+  nix eval --accept-flake-config --raw .#agent-image.imageRef; echo
+
+# Run sandboxed Pi in the current project (args go to `sandbox pi`)
+[group('sandbox')]
+sandbox-run *args:
+  sandbox pi {{ args }}
+
+# Diagnostic shell in the sandbox for the current project
+[group('sandbox')]
+sandbox-shell *args:
+  sandbox shell {{ args }}
+
 # Legacy darwin command (kept for compatibility)
 [group('desktop')]
 darwin-legacy:
