@@ -157,6 +157,7 @@ with lib; let
       tty=(--interactive)
       if [ -t 0 ] && [ -t 1 ]; then tty+=(--tty); fi
       guest_command=()
+      run_options=()
       if [ "$cmd" = pi ]; then
         archive=${production}
         ref=${production.imageRef}
@@ -173,7 +174,59 @@ with lib; let
           echo 'sandbox: project already has an active Pi session (or a stale active directory)' >&2
           exit 1
         fi
-        trap 'rmdir "$state/active"' EXIT
+        relay_dir=""
+        relay_supervisor=""
+        herdr_mounted=0
+        runtime_id="sandbox-pi-$(/usr/bin/uuidgen | tr '[:upper:]' '[:lower:]')"
+        run_options+=(--name "$runtime_id")
+        cleanup_pi() {
+          container stop --time 2 "$runtime_id" >/dev/null 2>&1 || true
+          container delete --force "$runtime_id" >/dev/null 2>&1 || true
+          if [ -n "$relay_supervisor" ]; then
+            kill "$relay_supervisor" 2>/dev/null || true
+            wait "$relay_supervisor" 2>/dev/null || true
+          fi
+          if [ "$herdr_mounted" -eq 1 ]; then
+            ${lib.getExe pkgs.agent-herdr-relay} --release --upstream "$HERDR_SOCKET_PATH" --pane "$HERDR_PANE_ID" || true
+          fi
+          if [ -n "$relay_dir" ]; then
+            rm -f -- "$relay_dir/h.sock"
+            rmdir -- "$relay_dir" || true
+          fi
+          rmdir "$state/active"
+        }
+        trap cleanup_pi EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+
+        if [ "''${HERDR_ENV:-}" = 1 ] && [ -n "''${HERDR_PANE_ID:-}" ] && [ -S "''${HERDR_SOCKET_PATH:-}" ]; then
+          relay_dir=$(mktemp -d /tmp/sbh.XXXXXXXX)
+          relay_socket="$relay_dir/h.sock"
+          (
+            child=""
+            trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi; exit 0' TERM INT
+            while :; do
+              ${lib.getExe pkgs.agent-herdr-relay} --socket "$relay_socket" --upstream "$HERDR_SOCKET_PATH" --pane "$HERDR_PANE_ID" &
+              child=$!
+              wait "$child" || true
+              child=""
+              sleep 1
+            done
+          ) &
+          relay_supervisor=$!
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if [ -S "$relay_socket" ] && [ -w "$relay_socket" ]; then
+              extra_mounts+=(--volume "$relay_socket:/run/sandbox/herdr.sock")
+              extra_env+=(--env HERDR_ENV=1 --env "HERDR_PANE_ID=$HERDR_PANE_ID" --env HERDR_SOCKET_PATH=/run/sandbox/herdr.sock)
+              herdr_mounted=1
+              break
+            fi
+            sleep 0.1
+          done
+          if [ "$herdr_mounted" -ne 1 ]; then
+            echo 'sandbox: Herdr status relay unavailable; continuing without Herdr' >&2
+          fi
+        fi
         extra_mounts+=(--volume "$socket:/run/sandbox/llm.sock"
           --mount "type=bind,source=$state/sessions,target=/sessions"
           --tmpfs "/tmp:rw,size=128m,mode=1777")
@@ -192,6 +245,7 @@ with lib; let
         --rm \
         --init \
         "''${tty[@]}" \
+        "''${run_options[@]}" \
         --network none \
         --read-only \
         --cap-drop ALL \

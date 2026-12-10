@@ -209,6 +209,7 @@
         # Key-injecting inference proxy for the agent sandbox (pure Go,
         # standard library only; tests use mock endpoints).
         agent-llm-proxy = pkgs.agent-llm-proxy;
+        agent-herdr-relay = pkgs.agent-herdr-relay;
       }
       // lib.optionalAttrs (system == "aarch64-darwin") {
         # Minimal image for Apple `container` smoke tests.
@@ -245,6 +246,11 @@
               })
             ];
           };
+          herdrExtension = pkgs.runCommand "sandbox-herdr-pi-extension.ts" {} ''
+            ${pkgs.lib.getExe pkgs.herdr} api schema --json | ${pkgs.lib.getExe pkgs.jq} -e '.protocol == 22' >/dev/null
+            substitute ${pkgs.herdr}/share/herdr/integrations/pi/herdr-agent-state.ts "$out" \
+              --replace-fail 'if (currentAgentSessionPath) {' 'if (!currentAgentSessionId && currentAgentSessionPath) {'
+          '';
           files = profile.config.home.file;
           dir = profile.config.programs.pi-coding-agent.configDir;
         in
@@ -256,6 +262,7 @@
               )
               // {
                 "themes/catppuccin-mocha.json" = files.".pi/agent/themes/catppuccin-mocha.json".source;
+                "extensions/herdr-agent-state.ts" = herdrExtension;
               };
           };
       });

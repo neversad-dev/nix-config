@@ -172,6 +172,12 @@ Run `just darwin-build mbair` before each switch and `just darwin mbair` when re
 
 **Acceptance:** Only sanitized status/session reports for the bound pane reach Herdr; the guest never gets raw Herdr access or a host execution channel through resume fields.
 
+**Status: done** (on `mbair`).
+
+- The launcher uses its own pane context and forwards only the per-session relay socket. Outside Herdr it does not forward Herdr environment variables or a socket. The relay rebuilds both allowed request types from bounded fields and discards paths, `resume_argv`, and other unapproved fields. Only trusted launcher cleanup can send a release request.
+- The image uses the Pi extension from the pinned Herdr package (protocol 22), adjusted to prefer the opaque Pi session ID. Relay tests cover request reconstruction, rejection without upstream calls, and the Herdr acknowledgement envelope.
+- Verified with a VM and an interactive disposable Pi session against a mock Herdr socket: session ID and idle, working and blocked reports arrived, and inference and status reports worked again after killing the relay and letting the launcher restart it. The mock also observed the launcher's release on exit. The user confirmed that sidebar reporting worked in a separate live Herdr pane, both with the test build and with the installed `sandbox pi` after switching. No separate snapshot check was recorded.
+
 ### 8. Enforce egress modes — medium
 
 **Goal / Changes:** Add `common/egress.nix`, trusted profile overrides and the per-session proxy socket to `common/launcher.nix`. Leave model-only as default.
