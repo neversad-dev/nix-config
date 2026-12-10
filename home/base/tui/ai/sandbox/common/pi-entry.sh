@@ -8,7 +8,8 @@ test -S /run/sandbox/llm.sock || {
   echo 'sandbox: inference socket missing' >&2
   exit 1
 }
-socat TCP4-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/sandbox/llm.sock &
+# Keep client resets out of the TUI; the log stays in guest tmpfs.
+socat -lf /tmp/sandbox-llm-bridge.log TCP4-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/sandbox/llm.sock &
 bridge=$!
 trap 'kill "$bridge" 2>/dev/null || true' EXIT
 trap 'exit 130' INT

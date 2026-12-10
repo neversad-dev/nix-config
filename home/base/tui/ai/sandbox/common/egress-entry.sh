@@ -2,7 +2,8 @@
 set -eu
 
 # Only guest loopback is used; the VM still runs without a network attachment.
-/bin/socat TCP4-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork,max-children=32 UNIX-CONNECT:/run/sandbox/egress.sock &
+# Keep expected client resets out of the agent terminal.
+/bin/socat -lf /tmp/sandbox-egress-bridge.log TCP4-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork,max-children=32 UNIX-CONNECT:/run/sandbox/egress.sock &
 bridge=$!
 # Wait for the listener before starting clients.
 for attempt in 1 2 3 4 5; do
