@@ -144,6 +144,12 @@ Run `just darwin-build mbair` before each switch and `just darwin mbair` when re
 
 **Acceptance:** Custom URL, model and dummy credential work without host auth; regular host Pi remains unchanged.
 
+**Status: done** (on `mbair`, without a system switch).
+
+- Used a temporary `socat` listener bound only to `127.0.0.1:18080` to reach the existing UNIX socket. No launchd shim was added. Ran a separate Pi 1.7.0 process from a disposable working directory with a scratch profile matching the Home Manager provider, model and theme settings. The scratch profile had no host auth or extensions.
+- With `OPENROUTER_API_KEY` unset and `PI_OFFLINE=1`, `openrouter/auto` returned `OK`. The shim observed `POST /api/v1/chat/completions` with `Authorization: Bearer sandbox-dummy`. With the shim down, the same command failed with `ECONNREFUSED`, rather than falling back to direct OpenRouter access.
+- Pi created scratch `auth.json` and `models-store.json`, both containing only `{}`. The existing Pi session and host config were left alone. Removed the scratch directory and shim, confirmed port 18080 was closed, and verified the proxy still denied `/api/v1/key` with `404` over the UNIX socket.
+
 ### 6. Run Pi in the image — medium
 
 **Goal / Changes:** Refactor `home/base/tui/ai/pi.nix` onto `common/pi-config.nix`; build the production image in `common/image.nix`. Reuse the pinned HM Pi module to generate settings/models/context where the generated file derivations can be realized; check this explicitly. If the Linux HM assembly causes uncached builds, share its option data and render the same files with the Darwin packer, with a parity test against HM output. This is image assembly, not running HM activation in the guest. Bake Pi, Catppuccin theme, AGENTS.md context, Git, ripgrep, jq, Node/Bun, shell/terminfo, CA bundle and bridge tooling. Keep host-only Atuin and Worktrunk integrations out unless separately ported. Set `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR` in the entrypoint. Add `packages.aarch64-darwin.agent-image` and `sandbox pi`.
