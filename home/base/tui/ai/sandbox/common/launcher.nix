@@ -8,8 +8,8 @@
 with lib; let
   cfg = config.features.ai.sandbox;
   images = outputs.packages.aarch64-darwin;
-  diagnostic = images.agent-image-diagnostic;
   production = images.agent-image;
+  profiles = import ./egress.nix;
 
   sandbox = pkgs.writeShellApplication {
     name = "sandbox";
@@ -34,6 +34,12 @@ with lib; let
                         --test-socket P Forward host UNIX socket P into the
                                         guest at /run/sandbox/echo.sock
                                         (diagnostic for the socket transport).
+
+      Both launch commands accept --net none (default), --net allowlist or
+      --net all. All attaches Apple's default NAT network without a proxy:
+      guests can reach the internet, LAN and services exposed to the VM network.
+      With allowlist, --profile node also permits registry.npmjs.org.
+      The default allowlist permits github.com. Inference is unchanged.
 
       sandbox echo PATH Run a harmless echo service on the host UNIX socket
                         PATH (foreground; Ctrl-C to stop). Used with
@@ -72,8 +78,24 @@ with lib; let
 
       git_metadata=0
       test_socket=""
+      net_mode=none
+      profile=default
       while [ $# -gt 0 ]; do
         case "$1" in
+          --net)
+            case "''${2:-}" in
+              none | allowlist | all) net_mode=$2 ;;
+              *) echo 'sandbox: --net requires none, allowlist or all' >&2; exit 2 ;;
+            esac
+            shift 2
+            ;;
+          --profile)
+            case "''${2:-}" in
+              default | node) profile=$2 ;;
+              *) echo 'sandbox: --profile requires default or node' >&2; exit 2 ;;
+            esac
+            shift 2
+            ;;
           --git-metadata)
             git_metadata=1
             shift
@@ -105,6 +127,11 @@ with lib; let
             ;;
         esac
       done
+
+      if [ "$profile" != default ] && [ "$net_mode" != allowlist ]; then
+        echo 'sandbox: --profile requires --net allowlist' >&2
+        exit 2
+      fi
 
       # Resolve the canonical project root on the host and preserve the
       # launch subdirectory inside /workspace.
@@ -158,6 +185,21 @@ with lib; let
       if [ -t 0 ] && [ -t 1 ]; then tty+=(--tty); fi
       guest_command=()
       run_options=()
+      egress_dir=""
+      egress_pid=""
+      cleanup_egress() {
+        if [ -n "$egress_pid" ]; then
+          kill "$egress_pid" 2>/dev/null || true
+          wait "$egress_pid" 2>/dev/null || true
+        fi
+        if [ -n "$egress_dir" ]; then
+          rm -f -- "$egress_dir/e.sock"
+          rmdir -- "$egress_dir" || true
+        fi
+      }
+      trap cleanup_egress EXIT
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
       if [ "$cmd" = pi ]; then
         archive=${production}
         ref=${production.imageRef}
@@ -180,6 +222,7 @@ with lib; let
         runtime_id="sandbox-pi-$(/usr/bin/uuidgen | tr '[:upper:]' '[:lower:]')"
         run_options+=(--name "$runtime_id")
         cleanup_pi() {
+          cleanup_egress
           container stop --time 2 "$runtime_id" >/dev/null 2>&1 || true
           container delete --force "$runtime_id" >/dev/null 2>&1 || true
           if [ -n "$relay_supervisor" ]; then
@@ -233,10 +276,45 @@ with lib; let
         extra_env+=(--env "TERM=''${TERM:-xterm-256color}")
         guest_command=(/bin/sandbox-pi-entry "$@")
       else
-        archive=${diagnostic}
-        ref=${diagnostic.imageRef}
+        archive=${production}
+        ref=${production.imageRef}
+        run_options+=(--tmpfs "/tmp:rw,size=128m,mode=1777")
+        extra_env+=(--env HOME=/tmp)
+        guest_command=(/bin/sh)
       fi
       container image load --input "$archive"
+
+      network=(--network none)
+      if [ "$net_mode" = all ]; then
+        # Explicit opt-in only; failures in other modes never select this.
+        network=(--network default)
+        echo 'sandbox: warning: unrestricted network enabled' >&2
+      fi
+
+      if [ "$net_mode" = allowlist ]; then
+        case "$profile" in
+          default) hosts=${escapeShellArg (concatStringsSep "," profiles.default)} ;;
+          node) hosts=${escapeShellArg (concatStringsSep "," profiles.node)} ;;
+        esac
+        egress_dir=$(mktemp -d /tmp/sbe.XXXXXXXX)
+        egress_socket="$egress_dir/e.sock"
+        ${lib.getExe pkgs.agent-egress-proxy} --socket "$egress_socket" --allow "$hosts" &
+        egress_pid=$!
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+          if [ -S "$egress_socket" ] && [ -w "$egress_socket" ]; then break; fi
+          sleep 0.1
+        done
+        if ! kill -0 "$egress_pid" 2>/dev/null || [ ! -S "$egress_socket" ] || [ ! -w "$egress_socket" ]; then
+          echo 'sandbox: host egress proxy unavailable' >&2
+          exit 1
+        fi
+        extra_mounts+=(--volume "$egress_socket:/run/sandbox/egress.sock")
+        proxy_url=http://127.0.0.1:18080
+        extra_env+=(--env "HTTPS_PROXY=$proxy_url" --env "https_proxy=$proxy_url"
+          --env "HTTP_PROXY=$proxy_url" --env "http_proxy=$proxy_url"
+          --env "NO_PROXY=localhost,127.0.0.1" --env "no_proxy=localhost,127.0.0.1")
+        guest_command=(/bin/sandbox-egress-entry "''${guest_command[@]}")
+      fi
 
       # Run as the host uid/gid so files created in the mounted project keep
       # the intended host ownership. The root filesystem stays read-only, so
@@ -246,7 +324,7 @@ with lib; let
         --init \
         "''${tty[@]}" \
         "''${run_options[@]}" \
-        --network none \
+        "''${network[@]}" \
         --read-only \
         --cap-drop ALL \
         --user "$(id -u):$(id -g)" \

@@ -186,6 +186,12 @@ Run `just darwin-build mbair` before each switch and `just darwin mbair` when re
 
 **Acceptance:** Proxy-aware tools can reach only approved destinations and unsetting environment variables does not create a bypass. Errors never enable the default Apple network.
 
+**Status: done** (on `mbair`). Both modes retain Apple `--network none`. Allowlist mode adds a per-session Unix socket and guest-loopback CONNECT bridge. `common/egress.nix` defines exact hostnames for the default and Node profiles. The proxy pins a validated public IPv4 address; this is a TCP destination policy, not TLS inspection or a restriction on what approved servers can do.
+
+The Darwin build and Go policy tests passed. In a disposable guest, GitHub returned HTTP 200 through the proxy; `example.com` and IP-literal CONNECT requests returned 403. Direct GitHub access failed with the proxy bypassed, including when supplied a numeric IPv4 address. In `none`, both curl resolution and `nslookup` failed. The Node profile returned `1.3.0` from `npm view left-pad version`. The user confirmed interactive Pi inference in allowlist mode and an HTTP 200 from GitHub through the configured proxy. A separate successful Pi turn showed a `socat` connection reset after the reply; the user identified that turn as `--net none`; the reset did not affect the reply, and its source is still unidentified.
+
+An explicit `--net all` mode attaches Apple's `default` NAT network without the egress proxy and prints a warning. It is unrestricted, not an allowlist: guests may reach the internet, LAN and VM-network services. A disposable guest reached `example.com` with HTTP 200 using this mode. Allowlist failures still exit instead of falling back to it.
+
 ### 9. Session and lifecycle polish — medium
 
 **Goal / Changes:** Extend `common/launcher.nix` with named cache volumes, resume, parallel slots, export/import and launcher-scoped GC. Add `just sandbox-build`, `just sandbox-run` and `just sandbox-shell` in `Justfile`. Update `README.md`, `secrets/README.md` and `home/base/tui/ai/sandbox/README.md`.

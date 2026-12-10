@@ -16,7 +16,8 @@
   };
 
   sandboxContext = ''
-    Work in /workspace. The project is writable, but the VM has no direct
-    network access. Do not expect host tools, credentials, or integrations.
+    Work in /workspace. The project is writable. Network access depends on the
+    launch egress mode (none, allowlist, or all); do not assume internet access.
+    Do not expect host tools, credentials, or integrations.
   '';
 }

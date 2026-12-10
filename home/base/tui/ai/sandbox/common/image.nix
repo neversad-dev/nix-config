@@ -25,7 +25,7 @@
     ${
       if diagnostic || production
       then ''
-        for applet in sh ls pwd id stty uname touch stat cat env echo mkdir cp sleep grep head tail find rm chmod;  do
+        for applet in sh ls pwd id stty uname touch stat cat env echo mkdir cp sleep grep head tail find rm chmod nslookup;  do
           ln -s busybox $out/bin/$applet
         done
         # git for `git status` in the mounted checkout; dockerTools pulls in
@@ -44,6 +44,7 @@
       mkdir -p $out/etc/pi $out/tmp $out/sessions
       ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (name: source: "install -Dm644 ${source} $out/etc/pi/${name}") piFiles)}
       install -m755 ${./pi-entry.sh} $out/bin/sandbox-pi-entry
+      install -m755 ${./egress-entry.sh} $out/bin/sandbox-egress-entry
       for pkg in ${toString (with linuxPkgs; [pi-coding-agent nodejs ripgrep jq curl.bin ncurses])}; do
         for bin in "$pkg"/bin/*; do
           ln -sf "$bin" "$out/bin/"
@@ -63,6 +64,7 @@
         ["PATH=/bin"]
         ++ pkgs.lib.optionals production [
           "SSL_CERT_FILE=/etc/ca-bundle.crt"
+          "CURL_CA_BUNDLE=/etc/ca-bundle.crt"
           "TERMINFO=${linuxPkgs.ncurses}/share/terminfo"
         ];
       Cmd =
