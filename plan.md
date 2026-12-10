@@ -2,6 +2,10 @@
 
 Run one Apple `container` Linux microVM per agent session, with limited mounts and no direct network egress. Keep Herdr and the real OpenRouter key on the host. Manage the runtime, image, config and services with Nix, nix-darwin and Home Manager. No Docker Desktop, Homebrew runtime casks or registry login. Keep host Pi working until cutover.
 
+## Current status
+
+Steps 1–9 are done and verified on `mbair` (through `7e57cf2`). The sandbox is usable alongside host Pi. **Step 10 (cutover) is deliberately on hold:** host Pi stays installed until it is scheduled. Design items that no step implemented are listed under [Deferred](#deferred); none of them blocks Step 10.
+
 ## Verified starting point
 
 - On `mbair` (arm64, macOS 27.0.1/26A434), the pinned nixpkgs `container` 1.5.0 built from source in about 25 minutes including downloads. Its output was not on `cache.nixos.org` at the time. CLI help was checked; the runtime was **not** started. VM behavior is still an acceptance gate.
@@ -26,10 +30,10 @@ The launcher uses `container run`, not `container machine`, which has host-home 
 | `home/base/tui/ai/sandbox/common/launcher.nix`                         | Project selection, lifecycle, helper supervision and CLI.                                |
 | `home/base/tui/ai/sandbox/common/llm-proxy.nix`, `common/egress.nix`   | Inference service config and named egress profiles.                                      |
 | `home/base/tui/ai/sandbox/backends/darwin.nix`                         | Apple CLI, kernel/init assets, launchd and socket transport.                             |
-| `home/base/tui/ai/sandbox/backends/nixos.nix`                          | Future options and adapter contract only.                                                |
+| `home/base/tui/ai/sandbox/backends/nixos.nix`                          | Future options and adapter contract only (deferred; not created).                        |
 | `pkgs/agent-herdr-relay/`, `pkgs/agent-llm-proxy/`, `pkgs/default.nix` | Host packages and protocol/policy tests.                                                 |
 
-Shared options cover enable, image packages and extra contents, Pi settings/models/context/extensions, resources, extra mounts, state/runtime paths, egress modes/profiles, trusted host-side project overrides, `llmProxy.keyFile` and Herdr enable/package. The relay's two-method allowlist is fixed. The adapter owns runtime health, image load/identity, mount translation, attached launch, stop/delete and socket transport. Darwin-specific options supply the runtime package, launchd bindings, pinned kernel/init and system config. NixOS stubs name the OCI runtime, isolation driver, user namespace and systemd units. `home/hosts/darwin/mbair.nix` supplies the secret **path**, not its contents. Keep Android/HM 24.05 and other `features.ai.enable` consumers unchanged.
+Shared options cover enable, image packages and extra contents, Pi settings/models/context/extensions, resources, extra mounts, state/runtime paths, egress modes/profiles, trusted host-side project overrides, `llmProxy.keyFile` and Herdr enable/package. The relay's two-method allowlist is fixed. The adapter owns runtime health, image load/identity, mount translation, attached launch, stop/delete and socket transport. Darwin-specific options supply the runtime package, launchd bindings, pinned kernel/init and system config. NixOS stubs name the OCI runtime, isolation driver, user namespace and systemd units. `home/hosts/darwin/mbair.nix` supplies the secret **path**, not its contents. Keep Android/HM 24.05 and other `features.ai.enable` consumers unchanged. As built, only `features.ai.sandbox.enable` and `features.ai.sandbox.llmProxy.*` exist; the rest of this option surface is [deferred](#deferred).
 
 ### Inference proxy
 
@@ -43,10 +47,11 @@ Open the ragenix file at request time through its stable path; reject missing/in
 | ---------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--net none` (default) | `--network none`, loopback only | Inference plus filtered Herdr status when launched in a pane. Model-only, not a literal air gap from OpenRouter.                                                              |
 | `--net allowlist`      | Same no-NIC setup               | Adds an HTTP(S) forward proxy on a per-session socket, exposed on guest loopback via `HTTP_PROXY`/`HTTPS_PROXY` and lowercase equivalents. Set `NO_PROXY` for guest loopback. |
+| `--net all` (explicit) | Apple `default` NAT network     | Unrestricted: internet, LAN and VM-network services, no proxy; prints a warning. Never selected as a fallback (added in Step 8).                                              |
 
 A bridge or routed network is unnecessary. Proxy variables are convenience, not enforcement; the lack of a route is the boundary. Evaluate tinyproxy first, but require exact host and port checks, denial of IP literals and private/loopback/link-local/metadata destinations, and resolution bound to the connection for both IPv4 and IPv6. If tinyproxy cannot enforce those requirements, use Squid with proven policy or a narrow compiled proxy. Host DNS stays behind the forward proxy; no unrestricted DNS or raw TCP. Do not silently fall back to open internet.
 
-Default allowlist profiles for opt-in launches: `git` (`github.com`, `codeload.github.com`, `api.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`) and `node` (`registry.npmjs.org`). Optional: Python (`pypi.org`, `files.pythonhosted.org`), Rust (`index.crates.io`, `static.crates.io`, `crates.io`), Go (`proxy.golang.org`, `sum.golang.org`), Nix (`cache.nixos.org`). Extend in trusted Nix host config or per launch with `--allow example.com`; never take allowlists from guest-writable project config. Hostname allowances do not make a service read-only or prevent exfiltration.
+Default allowlist profiles for opt-in launches: `git` (`github.com`, `codeload.github.com`, `api.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`) and `node` (`registry.npmjs.org`). Optional: Python (`pypi.org`, `files.pythonhosted.org`), Rust (`index.crates.io`, `static.crates.io`, `crates.io`), Go (`proxy.golang.org`, `sum.golang.org`), Nix (`cache.nixos.org`). Extend in trusted Nix host config or per launch with `--allow example.com`; never take allowlists from guest-writable project config. Hostname allowances do not make a service read-only or prevent exfiltration. As built, `common/egress.nix` has `default` (`github.com`) and `node` (`github.com`, `registry.npmjs.org`); the full `git` host list, optional profiles, host-config overrides and `--allow` are [deferred](#deferred).
 
 `npm ci`, `cargo fetch`, `pip` and `go mod` need dependencies cached or an allowlist. Redirects to undeclared CDNs, Git SSH, tools ignoring the proxy, private dependencies needing credentials and tests calling arbitrary APIs fail. Use HTTPS for public git fetches; push from the host. Keep Linux build outputs separate from macOS `node_modules`, `.venv` and compiled targets.
 
@@ -56,7 +61,7 @@ Mount the canonical project root RW at a stable guest path, preserving the launc
 
 Persist transcripts outside the project in a dedicated per-project state directory; set Pi's `--session-dir` explicitly. Keep the agent config/extensions declarative and separate from persistent state; use an ephemeral writable home for runtime files. Optional capped named volumes cache Linux dependencies. Each session gets its own VM, using project slug/hash plus a unique suffix; pane identity is separate from the runtime ID. Prefer separate worktrees for parallel edits, and prevent concurrent writes to the same transcript with slots or an exclusive lease. Project files, transcripts and optional cache survive deletion; tmpfs and runtime sockets do not. Resume with `sandbox pi --resume` or `--continue`; export reviewed JSONL only, preserve guest CWD across hosts or use Pi's fork/relocation flow. Transcripts may contain sensitive project data.
 
-Launcher UX: `sandbox pi [--net none|allowlist] [--allow DOMAIN] [--mount PATH[:ro]] [--cpus N] [--memory SIZE] [-- pi-args]`, plus `sandbox shell` for diagnostics and direct convenience flags for `--resume`, `--continue` and `--session`. Validate host-side `AGENT_SANDBOX_NET`, `AGENT_SANDBOX_CPUS` and `AGENT_SANDBOX_MEMORY`; don't blindly pass environment through. Launch attached with `--rm -it --init`; supervise bridges and release resources on signals and exit. Clean only launcher-owned IDs and stale runtime directories; named caches require explicit GC. Herdr invokes the same host launcher in a pane, not a different container entrypoint.
+Launcher UX: `sandbox pi [--net none|allowlist] [--allow DOMAIN] [--mount PATH[:ro]] [--cpus N] [--memory SIZE] [-- pi-args]`, plus `sandbox shell` for diagnostics and direct convenience flags for `--resume`, `--continue` and `--session`. Validate host-side `AGENT_SANDBOX_NET`, `AGENT_SANDBOX_CPUS` and `AGENT_SANDBOX_MEMORY`; don't blindly pass environment through. Launch attached with `--rm -it --init`; supervise bridges and release resources on signals and exit. Clean only launcher-owned IDs and stale runtime directories; named caches require explicit GC. Herdr invokes the same host launcher in a pane, not a different container entrypoint. As built: `sandbox pi|shell` with `--net`, `--profile`, `--git-metadata`, `--cache`, `--slot`, `--resume`, `--continue`, `--session`, plus `sandbox ls|export|import|gc`; `--allow`, `--mount`, `--cpus`, `--memory` and the `AGENT_SANDBOX_*` variables are [deferred](#deferred).
 
 ### Herdr filter
 
@@ -66,7 +71,7 @@ Use bounded connections, rate, line size and timeouts; return sanitized acknowle
 
 ## Rollout
 
-Run `just darwin-build mbair` before each switch and `just darwin mbair` when ready. Use `just fmt` and `just fmt-check` for implementation changes. Commands naming `sandbox` or a new Just recipe are planned interfaces, not existing commands. Use disposable projects without secrets until the security checks pass.
+Run `just darwin-build mbair` before each switch and `just darwin mbair` when ready. Use `just fmt` and `just fmt-check` for implementation changes. The `sandbox` command and the `just sandbox-*` recipes now exist (Steps 3–9); interfaces under [Deferred](#deferred) do not. Use disposable projects without secrets until the security checks pass.
 
 ### 1. Install Apple container tooling — small
 
@@ -229,6 +234,19 @@ Verified on `mbair`:
 
 **Acceptance:** No active host Pi package or host Pi auth activation; Herdr and sandbox inference work; Darwin, formatting and stub/Android evaluations pass.
 
+**Status: on hold.** Not started by choice; host Pi stays installed until the cutover is scheduled.
+
+## Deferred
+
+Described in the design sections above but not implemented by any step. None blocks Step 10; pick them up as separate changes.
+
+- **Launcher flags:** `--allow DOMAIN`, `--mount PATH[:ro]` (validated canonical sources and targets, RO by default), `--cpus N`, `--memory SIZE`, and validated host-side `AGENT_SANDBOX_NET`, `AGENT_SANDBOX_CPUS`, `AGENT_SANDBOX_MEMORY`.
+- **Shared module options:** image packages and extra contents, Pi settings/models/context/extensions, resources, extra mounts, state/runtime paths, egress modes/profiles, trusted host-side project overrides, Herdr enable/package, and the Darwin runtime/launchd/kernel/init options.
+- **Egress profiles:** the full `git` host list (`codeload.github.com`, `api.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`), the optional Python/Rust/Go/Nix profiles, and overrides from trusted host config.
+- **`backends/nixos.nix`:** options and adapter-contract stub; see [Future NixOS backend](#future-nixos-backend).
+- **Kernel choice:** decide whether to keep the kata debug kernel or switch to the plain `vmlinux-6.18.35-197` (Step 1).
+- **Follow-ons A and B** below remain optional.
+
 ## Worktree-first workflow and follow-ons
 
 **V1 — manual worktrees and review (part of Step 9).** Open the project in Herdr, then use the existing Worktrunk actions (`prefix+shift+g` from the default branch, `prefix+shift+c` from the current branch) to open a feature worktree. In its subspace, run `sandbox pi` with that worktree as the only writable project mount. The host owns Git metadata by default; guest Git is optional with the explicit read-only metadata mount from Step 3. Exit Pi, verify that the VM disappears but the worktree and transcript remain, then review with `git status --short` and `git diff HEAD` on the host (inspect untracked files separately). Push and merge manually.
@@ -270,8 +288,8 @@ Reuse the image definition, declarative Pi files, inference/egress policy, compi
 
 1. Apple runtime: local init provisioning (kernel pinning and launchd startup across reboot are done, see Step 1); OCI load annotation/digest behavior; guest UID, ACLs and forwarded socket permissions under `--network none` and `--read-only`; TTY resize, cleanup and optional named-volume behavior on macOS 27.
 2. Nix: full guest closure cache coverage at the locked revision, HM-generated file realization on the Mac, and the Determinate builder/trust procedure if needed. Do not assume a newer Determinate local builder meets the no-login requirement without checking it.
-3. Proxy: resolved for inference (Step 4): compiled Go proxy, per-request file reload, fixed endpoint, streaming and cancellation verified. Still open for Step 8: forward-proxy implementation choice and proxy environment/`NO_PROXY` handling; verify tinyproxy/Squid options from the pinned version against the destination-policy tests.
+3. Proxy: resolved. Inference (Step 4): compiled Go proxy, per-request file reload, fixed endpoint, streaming and cancellation verified. Egress (Step 8): compiled `agent-egress-proxy` CONNECT proxy pinning a validated public IPv4 destination, with `HTTP(S)_PROXY`/`NO_PROXY` set by the launcher; tinyproxy and Squid were not adopted.
 4. Pi: config/auth schema and lookup order are source-verified; still exercise model selection, `openrouter/auto`, session persistence, project overrides, and theme/extension loading on the guest binary.
 5. Herdr: protocol and live pane variables are verified; test opaque ID handling, the packaged extension path, blocked-state fixture, failure recovery and optional keybinding syntax against Herdr 0.9.5.
 
-Review first: socket/no-network feasibility (Steps 1–3, done), then the Herdr filter (7), network policy (8), and secret proxy (4). Leave host Pi enabled until all acceptance gates pass.
+Review order was socket/no-network feasibility (Steps 1–3), then the Herdr filter (7), network policy (8) and secret proxy (4); all have passed. Host Pi stays enabled until Step 10 is scheduled.
