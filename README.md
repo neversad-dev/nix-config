@@ -71,7 +71,7 @@ Future switches update the cache file; you do not need to add the include again.
 just sandbox-build         # build the image and print its immutable reference
 just sandbox-run           # sandboxed Pi in the current project
 just sandbox-shell         # diagnostic shell in the same isolation
-sandbox pi --cache         # opt in to a per-project dependency cache volume
+sandbox pi --slot 1        # a second parallel session on the same checkout
 sandbox ls                 # transcripts for this project (slot and file)
 sandbox gc                 # stale leases and orphaned sandbox VMs
 ```

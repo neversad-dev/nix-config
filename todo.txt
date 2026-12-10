@@ -17,3 +17,9 @@ x 2026-11-13 2026-10-31 Investigate and set up AI integration for Neovim (nvf: c
 (B) 2026-10-31 Go through the nix-on-droid options list and decide which to enable +nix-on-droid @config https://nix-community.github.io/nix-on-droid/nix-on-droid-options.html#sec-usage
 2026-12-07 Display the Wi-Fi SSID in SketchyBar when macOS redacts it from ipconfig +sketchybar @macos
     Context: Try a CoreWLAN helper with Location Services permission. Keep the IP-only fallback when the SSID is unavailable.
+(C) 2026-12-11 Agent sandbox: restore dependency caches (--cache) +sandbox @consider
+    Context: removed from home/base/tui/ai/sandbox/common/launcher.nix because no local project used the npm/pip/uv/Cargo/Go/Bun/Yarn caches (toolchains come from Nix). Revisit for the standalone sandbox. Split by kind: content-addressed tarball caches in one shared volume, CARGO_HOME and XDG_CACHE_HOME per project. Prepare the volume with a marker file, not a presence check, and add `sandbox cache ls|rm`. Apple container volumes cannot be resized; use host bind mounts if growth is needed.
+(C) 2026-12-11 Agent sandbox: Nix inside the guest +sandbox @consider
+    Context: the host store is aarch64-darwin and cannot be mounted into the Linux guest. Prefer an ephemeral guest store with a host binary cache served over a UNIX socket (same vsock transport as the LLM proxy). Avoid a global writable store: it lets one project's agent plant store paths another project executes. The Nix closure adds ~176 MiB to the image; /nix must be a writable mount.
+(C) 2026-12-11 Agent sandbox: extract as a standalone project +sandbox @consider
+    Context: generalize for sharing. Support other agents (Claude Code), other API providers (Anthropic, OpenAI, beyond OpenRouter), other harnesses, configurable egress profiles and the deferred plan.md items (--allow, --mount, --cpus, --memory, NixOS backend).

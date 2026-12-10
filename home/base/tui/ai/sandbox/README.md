@@ -7,13 +7,13 @@ filtered relay. See `plan.md` for the design and the security review.
 ## Usage
 
 ```
-sandbox pi [--net none|allowlist|all] [--profile node] [--git-metadata] [--cache]
+sandbox pi [--net none|allowlist|all] [--profile node] [--git-metadata]
            [--slot N] [--resume|--continue|--session ID] [-- PI_ARGS...]
 sandbox shell [--net ...] [--git-metadata] [--test-socket PATH]
 sandbox ls [--slot N]            # all slots, or one slot, newest first
 sandbox export [--slot N] FILE > out.jsonl  # review before sharing
 sandbox import [--slot N] FILE.jsonl        # never overwrites
-sandbox gc [--caches]            # stale leases, orphaned VMs, socket dirs
+sandbox gc                       # stale leases, orphaned VMs, socket dirs
 ```
 
 `just sandbox-build`, `just sandbox-run ARGS` and `just sandbox-shell ARGS` wrap these.
@@ -26,9 +26,7 @@ sandbox gc [--caches]            # stale leases, orphaned VMs, socket dirs
   `--slot` is for occasional parallel sessions on the same checkout.
 - `sandbox ls` prints `slot<TAB>file` across all slots; add `--slot N` for bare names.
 - The VM, tmpfs and runtime sockets are removed on exit. Project files and transcripts persist.
-- `--cache` attaches a 4 GiB per-project volume at `/cache` for Linux dependency caches
-  (npm, pip, Cargo, Go, Bun, Yarn, uv, `XDG_CACHE_HOME`). On first use it is created and
-  prepared for the host uid/gid through a one-shot root container. Cache volumes are not
-  removed by a normal `sandbox gc`; delete them explicitly with `sandbox gc --caches`
-  after stopping sandbox sessions.
+- Nothing else survives a session: there is no dependency cache volume. Tools come from the
+  image, the host store cannot be mounted, and `--net none` is the default, so
+  package-manager caches are not implemented (tracked in `todo.txt`).
 - Transcripts are untrusted and may be sensitive. Import only reviewed JSONL.

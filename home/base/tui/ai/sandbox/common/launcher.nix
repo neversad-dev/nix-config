@@ -18,18 +18,17 @@ with lib; let
       usage() {
         cat <<'EOF'
       Usage: sandbox shell [--git-metadata] [--test-socket PATH]
-             sandbox pi [--git-metadata] [--cache] [-- PI_ARGS...]
+             sandbox pi [--git-metadata] [-- PI_ARGS...]
              sandbox echo PATH
              sandbox ls [--slot N]
              sandbox export [--slot N] SESSION_FILE > out.jsonl
              sandbox import [--slot N] FILE.jsonl
-             sandbox gc [--caches]
+             sandbox gc
 
       sandbox pi also accepts --resume/-r, --continue/-c, --session ID and
       --slot N (0-9; separate transcript dir and lease for parallel sessions;
-      prefer one worktree per writable session). --cache adds a size-capped
-      per-project dependency cache volume at /cache; it persists until
-      'sandbox gc --caches'. Without --slot, 'sandbox ls' lists all slots.
+      prefer one worktree per writable session). Without --slot, 'sandbox ls'
+      lists all slots.
 
       sandbox shell     Start an isolated, non-root diagnostic shell. The
                         enclosing git worktree (or the current directory, if
@@ -76,13 +75,7 @@ with lib; let
           ;;
         gc)
           shift
-          caches=0
-          while [ $# -gt 0 ]; do
-            case "$1" in
-              --caches) caches=1; shift ;;
-              *) usage >&2; exit 2 ;;
-            esac
-          done
+          [ $# -eq 0 ] || { usage >&2; exit 2; }
           # Launcher-scoped only: leases whose owner PID is gone, their
           # sandbox-pi-* VMs, and empty per-session socket dirs in /tmp.
           base=${escapeShellArg config.xdg.stateHome}/agent-sandbox/projects
@@ -127,20 +120,6 @@ with lib; let
             if [ -S "$d/h.sock" ] || [ -S "$d/e.sock" ]; then continue; fi
             if rmdir -- "$d" 2>/dev/null; then echo "sandbox gc: removed $d"; fi
           done
-          if [ "$caches" -eq 1 ]; then
-            # Cache volumes are per project and explicit: only delete them
-            # when no lease is live and no sandbox VM is running.
-            if [ "''${#live[@]}" -ne 0 ] || container ls --quiet 2>/dev/null | grep -q '^sandbox-pi-'; then
-              echo 'sandbox gc: refusing --caches while sandbox sessions are running' >&2
-              exit 1
-            fi
-            for vol in $(container volume list --quiet 2>/dev/null | grep '^sandbox-cache-' || true); do
-              echo "sandbox gc: deleting cache volume $vol"
-              container volume delete "$vol" >/dev/null 2>&1 || true
-            done
-          elif container volume list --quiet 2>/dev/null | grep -q '^sandbox-cache-'; then
-            echo 'sandbox gc: cache volumes kept (rerun with --caches to delete them)'
-          fi
           exit 0
           ;;
         ls | export | import)
@@ -228,7 +207,6 @@ with lib; let
       git_metadata=0
       test_socket=""
       slot=0
-      cache=0
       pi_flags=()
       net_mode=none
       profile=default
@@ -250,11 +228,6 @@ with lib; let
             ;;
           --git-metadata)
             git_metadata=1
-            shift
-            ;;
-          --cache)
-            [ "$cmd" = pi ] || { usage >&2; exit 2; }
-            cache=1
             shift
             ;;
           --slot)
@@ -438,7 +411,6 @@ with lib; let
         fi
         printf '%s\n' "$$" >"$active/pid"
         printf '%s\n' "$root" >"$state/root"
-        project_hash=''${project_id%% *}
         relay_dir=""
         relay_supervisor=""
         herdr_mounted=0
@@ -520,37 +492,6 @@ with lib; let
         trap 'exit 143' TERM
       fi
       container image load --input "$archive"
-
-      if [ "$cache" -eq 1 ]; then
-        cache_vol="sandbox-cache-$project_hash"
-        if ! container volume list --quiet 2>/dev/null | grep -qx "$cache_vol"; then
-          if ! container volume create -s 4G --label "sandbox-cache=$project_hash" "$cache_vol" >/dev/null; then
-            echo 'sandbox: could not create cache volume' >&2
-            exit 1
-          fi
-          # The ext4 volume root is root-owned. Prepare the writable tree once
-          # as guest root (no network, read-only image), then run as the host
-          # uid/gid like every other sandbox process.
-          if ! container run --rm --network none --read-only --entrypoint /bin/busybox \
-            -v "$cache_vol:/cache" "$ref" sh -c "/bin/busybox mkdir -p /cache/npm /cache/pip /cache/cargo /cache/go /cache/bun /cache/yarn /cache/uv /cache/xdg && /bin/busybox chown -R $(id -u):$(id -g) /cache"; then
-            container volume delete "$cache_vol" >/dev/null 2>&1 || true
-            echo 'sandbox: could not prepare cache volume' >&2
-            exit 1
-          fi
-        fi
-        extra_mounts+=(-v "$cache_vol:/cache")
-        extra_env+=(
-          --env npm_config_cache=/cache/npm
-          --env PIP_CACHE_DIR=/cache/pip
-          --env CARGO_HOME=/cache/cargo
-          --env GOMODCACHE=/cache/go/pkg/mod
-          --env GOCACHE=/cache/go/build
-          --env BUN_INSTALL_CACHE_DIR=/cache/bun
-          --env YARN_CACHE_FOLDER=/cache/yarn
-          --env UV_CACHE_DIR=/cache/uv
-          --env XDG_CACHE_HOME=/cache/xdg
-        )
-      fi
 
       network=(--network none)
       if [ "$net_mode" = all ]; then
