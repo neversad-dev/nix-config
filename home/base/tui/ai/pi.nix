@@ -29,14 +29,12 @@ in
 
       programs.pi-coding-agent = {
         enable = true;
-        settings =
-          {
-            defaultProvider = "openrouter";
-            defaultModel = "openrouter/auto";
-          }
-          // optionalAttrs config.features.theme.catppuccin.enable {
-            theme = "catppuccin-mocha";
-          };
+        inherit
+          (import ./sandbox/common/pi-config.nix {
+            themeEnabled = config.features.theme.catppuccin.enable;
+          })
+          settings
+          ;
       };
 
       # Pi resolves auth.json before locking it, so it must not point into the store.

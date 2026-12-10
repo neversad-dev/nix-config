@@ -158,6 +158,12 @@ Run `just darwin-build mbair` before each switch and `just darwin mbair` when re
 
 **Acceptance:** Conversation and tools work over the forwarded socket with no direct route; no host credential or sensitive mount is exposed.
 
+**Status: done** (on `mbair`).
+
+- Built the production image on Darwin using cached Linux outputs. An isolated Darwin Home Manager evaluation generated the guest settings, models, context and theme files; no Home Manager activation runs in the guest. The host uses the shared settings with its existing auth and integrations unchanged.
+- Ran the built `sandbox pi` directly from the Nix store. `Reply OK` returned `OK`; a separate turn used the shell tool to run `pwd` in `/workspace`. A transcript survived VM exit in the per-project state directory, and the VM and active-session lock were gone afterwards.
+- A no-network diagnostic run of the production image found no host auth or secret paths or forwarded credential variables. Direct `curl` to `example.com` failed. The `mbair` system build passed. After switching, the user confirmed that `sandbox pi` worked interactively and accepted the Step 6 test results.
+
 ### 7. Add the filtered Herdr relay — medium, highest security review
 
 **Goal / Changes:** Add `pkgs/agent-herdr-relay/`, register the package in `pkgs/default.nix`, bake the pinned extension into the image, and supervise a relay per pane/session from the launcher. Pair protocol tests with the Herdr version.

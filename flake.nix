@@ -219,6 +219,45 @@
           inherit pkgs linuxPkgs;
           diagnostic = true;
         };
+        agent-image = let
+          piConfig = import ./home/base/tui/ai/sandbox/common/pi-config.nix {};
+          # Realize only the generated config files on Darwin, not a guest
+          # Home Manager activation or any of the host's Pi integrations.
+          profile = home-manager.lib.homeManagerConfiguration {
+            inherit pkgs;
+            modules = [
+              inputs.catppuccin-pi.homeManagerModules.default
+              ({lib, ...}: {
+                home = {
+                  username = "agent";
+                  homeDirectory = "/home/agent";
+                  stateVersion = "26.05";
+                };
+                programs.pi.catppuccin.enable = true;
+                home.activation.setPiTheme = lib.mkForce (lib.hm.dag.entryAfter [] "");
+                programs.pi-coding-agent = {
+                  enable = true;
+                  package = null;
+                  inherit (piConfig) settings;
+                  models = piConfig.sandboxModels;
+                  context = piConfig.sandboxContext;
+                };
+              })
+            ];
+          };
+          files = profile.config.home.file;
+          dir = profile.config.programs.pi-coding-agent.configDir;
+        in
+          import ./home/base/tui/ai/sandbox/common/image.nix {
+            inherit pkgs linuxPkgs;
+            piFiles =
+              lib.genAttrs ["settings.json" "models.json" "AGENTS.md"] (
+                name: files."${dir}/${name}".source
+              )
+              // {
+                "themes/catppuccin-mocha.json" = files.".pi/agent/themes/catppuccin-mocha.json".source;
+              };
+          };
       });
 
     # Format the nix code in this flake

@@ -7,8 +7,9 @@
 }:
 with lib; let
   cfg = config.features.ai.sandbox;
-  image = outputs.packages.aarch64-darwin.agent-image-diagnostic;
-  imageRef = image.imageRef;
+  images = outputs.packages.aarch64-darwin;
+  diagnostic = images.agent-image-diagnostic;
+  production = images.agent-image;
 
   sandbox = pkgs.writeShellApplication {
     name = "sandbox";
@@ -17,6 +18,7 @@ with lib; let
       usage() {
         cat <<'EOF'
       Usage: sandbox shell [--git-metadata] [--test-socket PATH]
+             sandbox pi [--git-metadata] [-- PI_ARGS...]
              sandbox echo PATH
 
       sandbox shell     Start an isolated, non-root diagnostic shell. The
@@ -56,7 +58,7 @@ with lib; let
           # socket's mode bits (observed). Diagnostic use only.
           exec socat UNIX-LISTEN:"$sock",fork,unlink-early,mode=0666 SYSTEM:cat
           ;;
-        shell) ;;
+        shell | pi) ;;
         -h | --help | "")
           usage
           exit 0
@@ -76,8 +78,13 @@ with lib; let
             git_metadata=1
             shift
             ;;
+          --)
+            [ "$cmd" = pi ] || exit 2
+            shift
+            break
+            ;;
           --test-socket)
-            if [ $# -lt 2 ]; then
+            if [ "$cmd" != shell ] || [ $# -lt 2 ]; then
               echo "sandbox: --test-socket requires a path" >&2
               exit 2
             fi
@@ -147,16 +154,44 @@ with lib; let
 
       # Load the exact Nix-built image locally; never allow a missing image to
       # trigger a registry pull. The immutable tag is derived from the rootfs.
-      container image load --input ${image}
+      tty=(--interactive)
+      if [ -t 0 ] && [ -t 1 ]; then tty+=(--tty); fi
+      guest_command=()
+      if [ "$cmd" = pi ]; then
+        archive=${production}
+        ref=${production.imageRef}
+        socket=${escapeShellArg cfg.llmProxy.socketPath}
+        if [ ! -S "$socket" ]; then
+          echo 'sandbox: host inference socket missing' >&2
+          exit 1
+        fi
+        umask 077
+        project_id=$(printf '%s' "$root" | /usr/bin/shasum -a 256)
+        state=${escapeShellArg config.xdg.stateHome}/agent-sandbox/projects/''${project_id%% *}
+        mkdir -p "$state/sessions"
+        if ! mkdir "$state/active"; then
+          echo 'sandbox: project already has an active Pi session (or a stale active directory)' >&2
+          exit 1
+        fi
+        trap 'rmdir "$state/active"' EXIT
+        extra_mounts+=(--volume "$socket:/run/sandbox/llm.sock"
+          --mount "type=bind,source=$state/sessions,target=/sessions"
+          --tmpfs "/tmp:rw,size=128m,mode=1777")
+        extra_env+=(--env "TERM=''${TERM:-xterm-256color}")
+        guest_command=(/bin/sandbox-pi-entry "$@")
+      else
+        archive=${diagnostic}
+        ref=${diagnostic.imageRef}
+      fi
+      container image load --input "$archive"
 
       # Run as the host uid/gid so files created in the mounted project keep
       # the intended host ownership. The root filesystem stays read-only, so
       # no host path is writable except the project mount.
-      exec container run \
+      container run \
         --rm \
         --init \
-        --interactive \
-        --tty \
+        "''${tty[@]}" \
         --network none \
         --read-only \
         --cap-drop ALL \
@@ -165,7 +200,7 @@ with lib; let
         "''${extra_mounts[@]}" \
         "''${extra_env[@]}" \
         --workdir "$workdir" \
-        ${imageRef}
+        "$ref" "''${guest_command[@]}"
     '';
   };
 in {

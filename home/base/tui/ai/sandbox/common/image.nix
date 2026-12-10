@@ -2,15 +2,19 @@
   pkgs,
   linuxPkgs,
   diagnostic ? false,
+  piFiles ? null,
 }: let
+  production = piFiles != null;
   target =
-    if diagnostic
+    if production
+    then "pi"
+    else if diagnostic
     then "diagnostic"
     else "hello";
   imageName = "localhost/agent-sandbox";
   imageTag =
-    if diagnostic
-    then "diagnostic-${builtins.substring 0 32 (builtins.baseNameOf (toString rootfs))}"
+    if diagnostic || production
+    then "${target}-${builtins.substring 0 32 (builtins.baseNameOf (toString rootfs))}"
     else "hello";
   imageRef = "${imageName}:${imageTag}";
 
@@ -19,9 +23,9 @@
     mkdir -p $out/bin
     ln -s ${linuxPkgs.pkgsStatic.busybox}/bin/busybox $out/bin/busybox
     ${
-      if diagnostic
+      if diagnostic || production
       then ''
-        for applet in sh ls pwd id stty uname touch stat cat env echo; do
+        for applet in sh ls pwd id stty uname touch stat cat env echo mkdir cp sleep grep head tail find rm chmod;  do
           ln -s busybox $out/bin/$applet
         done
         # git for `git status` in the mounted checkout; dockerTools pulls in
@@ -36,6 +40,17 @@
         ln -s ${linuxPkgs.pkgsStatic.busybox}/bin/busybox $out/bin/echo
       ''
     }
+    ${pkgs.lib.optionalString production ''
+      mkdir -p $out/etc/pi $out/tmp $out/sessions
+      ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (name: source: "install -Dm644 ${source} $out/etc/pi/${name}") piFiles)}
+      install -m755 ${./pi-entry.sh} $out/bin/sandbox-pi-entry
+      for pkg in ${toString (with linuxPkgs; [pi-coding-agent nodejs ripgrep jq curl.bin ncurses])}; do
+        for bin in "$pkg"/bin/*; do
+          ln -sf "$bin" "$out/bin/"
+        done
+      done
+      ln -s ${linuxPkgs.cacert}/etc/ssl/certs/ca-bundle.crt $out/etc/ca-bundle.crt
+    ''}
   '';
 
   dockerStream = pkgs.dockerTools.streamLayeredImage {
@@ -44,9 +59,14 @@
     architecture = "arm64";
     contents = [rootfs];
     config = {
-      Env = ["PATH=/bin"];
+      Env =
+        ["PATH=/bin"]
+        ++ pkgs.lib.optionals production [
+          "SSL_CERT_FILE=/etc/ca-bundle.crt"
+          "TERMINFO=${linuxPkgs.ncurses}/share/terminfo"
+        ];
       Cmd =
-        if diagnostic
+        if diagnostic || production
         then ["/bin/sh"]
         else ["/bin/echo" "ok"];
     };
